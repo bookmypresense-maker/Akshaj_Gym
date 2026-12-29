@@ -889,8 +889,10 @@ html[data-theme="dark"] .btn.primary{ background:var(--charge); color:#1B1209; b
 .tab{ border-radius:12px; min-height:var(--target); font-size:var(--fs-foot); line-height:var(--lh-foot); font-weight:600; color:var(--text-dim); transition:background var(--dur) var(--ease), color var(--dur) var(--ease); }
 .tab.active{ background:var(--surface); color:var(--text); box-shadow:0 1px 2px rgba(0,0,0,.08); }
 html[data-theme="dark"] .tab.active{ background:var(--surface3); box-shadow:none; }
-.tabs-wrap{ flex-wrap:wrap; }
-.tabs-wrap .tab{ flex:1 1 auto; padding:0 var(--sp-3); }
+.tabs-wrap{ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); }
+@media (max-width:359px){ .tabs-wrap{ grid-template-columns:repeat(3,minmax(0,1fr)); } }
+.tabs-wrap .tab{ min-width:0; padding:0 2px; }
+@media (max-width:419px){ .tabs-wrap .tab{ font-size:11px; letter-spacing:-.02em; padding:0; } }
 
 /* Chips, badges, status indicators (colour = real status only) */
 .badge{ padding:var(--sp-1) var(--sp-3); font-size:var(--fs-cap); line-height:var(--lh-cap); font-weight:600; }
@@ -1888,6 +1890,12 @@ const EX_META = {
   'chest-supported-row':    {movementPattern:'Horizontal Pull', equipment:'Machine', fatigueRating:3, stimulusRating:4},
   'hack-squat':             {movementPattern:'Knee/Hip Extension', equipment:'Machine', fatigueRating:4, stimulusRating:4},
   'v-bar-pushdown':         {movementPattern:'Elbow Extension', equipment:'Cable', fatigueRating:2, stimulusRating:4},
+  'standing-cable-curl':    {movementPattern:'Elbow Flexion', equipment:'Cable', fatigueRating:2, stimulusRating:4},
+  'bayesian-cable-curl':    {movementPattern:'Elbow Flexion', equipment:'Cable', fatigueRating:2, stimulusRating:4},
+  'single-arm-cable-curl':  {movementPattern:'Elbow Flexion', equipment:'Cable', fatigueRating:2, stimulusRating:4},
+  'hip-adductor-machine':   {movementPattern:'Hip Adduction', equipment:'Machine', fatigueRating:2, stimulusRating:3},
+  'incline-machine-press':  {movementPattern:'Horizontal Push (Incline)', equipment:'Machine', fatigueRating:3, stimulusRating:4},
+  'bulgarian-split-squat':  {movementPattern:'Knee/Hip Extension (Unilateral)', equipment:'Dumbbells', fatigueRating:4, stimulusRating:4},
   'machine-bicep-curl':     {movementPattern:'Elbow Flexion', equipment:'Machine', fatigueRating:2, stimulusRating:4},
   'seated-cable-fly':       {movementPattern:'Horizontal Adduction', equipment:'Cable', fatigueRating:2, stimulusRating:4},
   'farmers-carry':          {movementPattern:'Loaded Carry', equipment:'Dumbbells', fatigueRating:5, stimulusRating:4},
@@ -1907,6 +1915,20 @@ Object.keys(EX_META).forEach(id=>{ if(EXLIB[id]) Object.assign(EXLIB[id], EX_MET
 
 /* ---------------------------- WEEKLY PROGRAM TEMPLATE ---------------------------- */
 // sets/reps/defaultLoad reflect the user's prescribed program.
+// program_c additions (Gate A1). No 'increment' on purpose: equipment steps are a later, user-set option.
+defEx({id:'standing-cable-curl', name:'Standing Cable Curl', primary:'biceps', secondary:[], compound:false, priority:false,
+  idealRIR:1.5, restSec:75, cues:['Elbows stay by your sides'], mistakes:[], subs:['Cable Curl']});
+defEx({id:'bayesian-cable-curl', name:'Bayesian Cable Curl', primary:'biceps', secondary:[], compound:false, priority:false,
+  idealRIR:1.5, restSec:75, cues:['One arm, cable behind you'], mistakes:[], subs:['Incline DB Curl']});
+defEx({id:'single-arm-cable-curl', name:'Single-Arm Cable Curl', primary:'biceps', secondary:[], compound:false, priority:false,
+  idealRIR:1.5, restSec:75, cues:['One arm at a time'], mistakes:[], subs:['Cable Curl']});
+defEx({id:'hip-adductor-machine', name:'Hip Adductor Machine', primary:'adductors', secondary:[], compound:false, priority:false,
+  idealRIR:1.5, restSec:75, cues:['Control the way out'], mistakes:[], subs:[]});
+defEx({id:'incline-machine-press', name:'Incline Machine Press', primary:'upperChest', secondary:['frontDelts','triceps'], compound:true, priority:false,
+  idealRIR:1.5, restSec:120, cues:['Shoulder blades pinned'], mistakes:[], subs:['Incline DB Press']});
+defEx({id:'bulgarian-split-squat', name:'Bulgarian Split Squat', primary:'quads', secondary:['glutes'], compound:true, priority:false,
+  idealRIR:2, restSec:120, cues:['Rear foot raised, front foot flat'], mistakes:[], subs:['Leg Press']});
+
 const PROGRAM = {
   Monday:  { rest:true },
   Thursday:{ rest:true },
@@ -3642,6 +3664,161 @@ function weekTemplateFor(weekIndex1based){
 function weekTemplateObj(label){
   return label==='BASELINE' ? WEEK_BASELINE : label==='PROGRESSION' ? WEEK_PROGRESSION : label==='PEAK' ? WEEK_PEAK : WEEK_PIVOT;
 }
+/* ============================================================
+   program_c (Gate A1): 92-set programme from 29 Dec 2026, 4-week A/B/C/Deload cycle.
+   Resolution depends only on the workout date. 'rir', 'labels' and slot keys are stored
+   here as data; RIR, deload load handling and progression rules are Gate A2.
+   ============================================================ */
+const PROGRAM_C_START = '2026-12-29'; // a Tuesday; also the week-1 anchor
+const PROGRAM_C_CYCLE = ['A','B','C','DELOAD'];
+const PROGRAM_C_ROTATION = {
+  'fri-curl':     {A:'standing-cable-curl', B:'bayesian-cable-curl', C:'single-arm-cable-curl', DELOAD:'standing-cable-curl'},
+  'sun-reardelt': {A:'reverse-pec-deck',    B:'rear-delt-cable-fly', C:'reverse-pec-deck',      DELOAD:'reverse-pec-deck'}
+};
+const PROGRAM_C_PER_SIDE = ['pallof-press','single-arm-db-row','bulgarian-split-squat','bayesian-cable-curl','single-arm-cable-curl'];
+// [slotKey, exerciseId (null = rotating), sets, repLo, repHi, targetRir, labels]
+const PROGRAM_C_DAYS = {
+  Tuesday:{ name:'Chest A + Side Delts + Triceps + Abs', focus:['Chest','Side Delts','Triceps','Abs'], slots:[
+    ['tue-incline-db','incline-db-press',3,8,12,1.5,['chest','upperChest']],
+    ['tue-flat-db','flat-db-press',2,8,12,1.5,['chest']],
+    ['tue-pec-deck','pec-deck-fly',2,10,15,1,['chest']],
+    ['tue-lateral','cable-lateral-raise',2,12,20,1,['sideDelts']],
+    ['tue-overhead','overhead-rope-extension',2,10,15,1,['triceps']],
+    ['tue-pushdown','straight-bar-pushdown',2,10,15,1,['triceps']],
+    ['tue-crunch','cable-crunch',2,10,15,1,['abs']]]},
+  Wednesday:{ name:'Back + Biceps + Legs A', focus:['Lats','Mid Back','Biceps','Legs'], slots:[
+    ['wed-pulldown','neutral-lat-pulldown',3,8,12,1.5,['lats']],
+    ['wed-row','seated-cable-row',3,8,12,1.5,['midBack']],
+    ['wed-straight-arm','straight-arm-pulldown',2,10,15,1,['lats']],
+    ['wed-reardelt','reverse-pec-deck',2,12,20,1,['rearDelts']],
+    ['wed-incline-curl','incline-db-curl',2,10,15,1.5,['biceps']],
+    ['wed-leg-press','leg-press',3,8,12,1.5,['quads']],
+    ['wed-leg-curl','seated-leg-curl',3,10,15,1,['hamstrings']]]},
+  Friday:{ name:'Shoulder Detail + Biceps + Abs + Adductors', focus:['Side Delts','Rear Delts','Biceps','Abs','Adductors'], slots:[
+    ['fri-lateral','db-lateral-raise',4,12,20,1.5,['sideDelts']],
+    ['fri-reardelt','rear-delt-cable-fly',2,12,20,1,['rearDelts']],
+    ['fri-curl',null,2,10,15,1.5,['biceps']],
+    ['fri-leg-raise','hanging-leg-raise',3,8,15,1,['abs']],
+    ['fri-pallof','pallof-press',2,10,15,1,['antiRotation']],
+    ['fri-adductor','hip-adductor-machine',2,12,20,1.5,['adductors']]]},
+  Saturday:{ name:'Chest B + Posterior Chain + Triceps + Calves', focus:['Chest','Posterior Chain','Triceps','Calves'], slots:[
+    ['sat-incline-machine','incline-machine-press',3,8,12,1.5,['chest','upperChest']],
+    ['sat-pec-deck','pec-deck-fly',2,10,15,1,['chest']],
+    ['sat-low-high','low-to-high-cable-fly',2,12,15,1,['chest','upperChest']],
+    ['sat-rdl','rdl',3,6,10,2.5,['hamstrings','glutesCompound']],
+    ['sat-overhead','overhead-rope-extension',2,10,15,1,['triceps']],
+    ['sat-pushdown','straight-bar-pushdown',2,10,15,1,['triceps']],
+    ['sat-calf','standing-calf-raise',3,10,15,1,['calves']],
+    ['sat-crunch','cable-crunch',2,10,15,1,['abs']]]},
+  Sunday:{ name:'Back Width + Shoulders + Legs + Biceps', focus:['Lats','Shoulders','Legs','Biceps'], slots:[
+    ['sun-pulldown','wide-lat-pulldown',3,8,12,1.5,['lats']],
+    ['sun-db-row','single-arm-db-row',3,10,12,1.5,['lats']],
+    ['sun-row','seated-cable-row',3,8,12,1.5,['midBack']],
+    ['sun-reardelt',null,2,12,20,1,['rearDelts']],
+    ['sun-lateral','cable-lateral-raise',4,12,20,1,['sideDelts']],
+    ['sun-preacher','preacher-curl',2,10,15,1,['biceps']],
+    ['sun-split-squat','bulgarian-split-squat',3,8,12,2,['quads','glutesCompound']],
+    ['sun-leg-ext','leg-extension',2,10,15,1,['quads']],
+    ['sun-calf','standing-calf-raise',3,10,15,1,['calves']]]}
+};
+// Separately stored deload set counts, by slot. Normal prescriptions above are never edited.
+const PROGRAM_C_DELOAD_SETS = {
+  'tue-incline-db':2,'tue-flat-db':1,'tue-pec-deck':1,'tue-lateral':1,'tue-overhead':1,'tue-pushdown':1,'tue-crunch':1,
+  'wed-pulldown':2,'wed-row':2,'wed-straight-arm':1,'wed-reardelt':1,'wed-incline-curl':1,'wed-leg-press':2,'wed-leg-curl':2,
+  'fri-lateral':2,'fri-reardelt':1,'fri-curl':1,'fri-leg-raise':2,'fri-pallof':1,'fri-adductor':1,
+  'sat-incline-machine':2,'sat-pec-deck':1,'sat-low-high':1,'sat-rdl':2,'sat-overhead':1,'sat-pushdown':1,'sat-calf':2,'sat-crunch':1,
+  'sun-pulldown':2,'sun-db-row':2,'sun-row':2,'sun-reardelt':1,'sun-lateral':2,'sun-preacher':1,'sun-split-squat':2,'sun-leg-ext':1,'sun-calf':2
+};
+const PROGRAM_C_EXPECTED = {
+  slots:37, sets:92, deloadSets:53,
+  days:{Tuesday:[7,15,8], Wednesday:[7,18,11], Friday:[6,15,8], Saturday:[8,19,11], Sunday:[9,25,15]},
+  labels:{chest:14, upperChest:8, sideDelts:10, rearDelts:6, lats:11, midBack:6, biceps:6, triceps:8, quads:8, hamstrings:6, glutesCompound:6, calves:6, abs:7, antiRotation:2, adductors:2}
+};
+function programCWeek(dateStr){ return Math.floor(daysBetween(PROGRAM_C_START, dateStr)/7) + 1; }
+function programCCycle(dateStr){ return PROGRAM_C_CYCLE[(programCWeek(dateStr)-1) % 4]; }
+/** The one place a log's programme stamp is derived from a date. */
+function programStampFor(dateStr){
+  if(dateStr>=PROGRAM_C_START) return {programVersionId:'program_c', weekInBlock:programCWeek(dateStr)};
+  if(dateStr>=PROGRAM_B_START) return {programVersionId:'program_b', weekInBlock:Math.floor(daysBetween(PROGRAM_B_WEEK_ANCHOR, dateStr)/7) + 1};
+  return {programVersionId:'legacy', weekInBlock:null};
+}
+function programCTemplate(cycle){
+  const week = {Monday:{rest:true}, Thursday:{rest:true}};
+  Object.entries(PROGRAM_C_DAYS).forEach(([wd,day])=>{
+    week[wd] = {name:day.name, focus:day.focus.slice(), exercises:day.slots.map(([slotKey,fixed,sets,repLo,repHi,rir,labels])=>{
+      const ex = fixed || PROGRAM_C_ROTATION[slotKey][cycle];
+      return {ex, sets: cycle==='DELOAD' ? PROGRAM_C_DELOAD_SETS[slotKey] : sets, repLo, repHi, rir, labels:labels.slice(), slotKey,
+        unit: ex==='hanging-leg-raise' ? 'bw' : 'kg', perSide: PROGRAM_C_PER_SIDE.includes(ex)};
+    })};
+  });
+  return week;
+}
+/** Returns a list of problems; an empty list means the programme matches the specification. */
+function validateProgramC(){
+  const out = [], E = PROGRAM_C_EXPECTED, deloadRule = {4:2, 3:2, 2:1};
+  try{
+    PROGRAM_C_CYCLE.forEach(cycle=>{
+      const week = programCTemplate(cycle), keys = [], labels = {};
+      let slots = 0, total = 0;
+      if(!week.Monday.rest || !week.Thursday.rest) out.push(cycle+': Monday/Thursday must be rest');
+      Object.entries(E.days).forEach(([wd,[nSlots,normal,deload]])=>{
+        const ex = (week[wd] && week[wd].exercises) || [];
+        const sets = ex.reduce((a,p)=>a+p.sets,0), want = cycle==='DELOAD' ? deload : normal;
+        if(ex.length!==nSlots) out.push(`${cycle} ${wd}: ${ex.length} exercises, expected ${nSlots}`);
+        if(sets!==want) out.push(`${cycle} ${wd}: ${sets} sets, expected ${want}`);
+        slots += ex.length; total += sets;
+        ex.forEach(p=>{
+          keys.push(p.slotKey);
+          if(!p.ex || !EXLIB[p.ex]) out.push(`${cycle} ${p.slotKey}: unknown exercise ${p.ex}`);
+          if(!(p.repLo>0 && p.repHi>=p.repLo)) out.push(`${cycle} ${p.slotKey}: bad rep range`);
+          (p.labels||[]).forEach(l=>labels[l]=(labels[l]||0)+p.sets);
+        });
+      });
+      if(slots!==E.slots) out.push(`${cycle}: ${slots} slots, expected ${E.slots}`);
+      const wantTotal = cycle==='DELOAD' ? E.deloadSets : E.sets;
+      if(total!==wantTotal) out.push(`${cycle}: ${total} sets, expected ${wantTotal}`);
+      if(new Set(keys).size!==keys.length) out.push(cycle+': duplicate slot key');
+      if(cycle!=='DELOAD') Object.entries(E.labels).forEach(([l,n])=>{ if(labels[l]!==n) out.push(`${cycle} ${l}: ${labels[l]||0} sets, expected ${n}`); });
+    });
+    Object.values(PROGRAM_C_DAYS).forEach(day=>day.slots.forEach(([k,,sets])=>{
+      if(PROGRAM_C_DELOAD_SETS[k]!==deloadRule[sets]) out.push(k+': deload sets do not follow the rule');
+    }));
+  }catch(e){ out.push('Programme definition error: '+e.message); }
+  return out;
+}
+// The definitions are constants, so one check per app load is enough.
+let _programCCheck = null;
+function programCProblems(){ return _programCCheck || (_programCCheck = validateProgramC()); }
+function programCBlockedWeek(){
+  const day = {rest:true, blocked:true, name:'Programme check failed', focus:[], exercises:[]};
+  return WEEKDAYS.reduce((w,d)=>(w[d]=day,w),{});
+}
+
+/* ---------- Gate A2 helpers ---------- */
+/** program_c deloads follow its own cycle; earlier dates keep the Pivot rule. */
+function isRecoveryWeek(dateStr){ return dateStr>=PROGRAM_C_START ? programCCycle(dateStr)==='DELOAD' : isPivotWeek(dateStr); }
+const PROGRAM_C_DELOAD_RIR = 3.5; // midpoint of 3-4
+/** Planned RIR for a set built on a date; 'slotRir' is the program_c slot target when there is one. */
+function plannedRirFor(exId, dateStr, slotRir){
+  const lib = EXLIB[exId].idealRIR;
+  if(dateStr<PROGRAM_C_START) return isPivotWeek(dateStr) ? round1((SCORING.pivotWeek.rirLo + SCORING.pivotWeek.rirHi)/2) : lib;
+  if(isRecoveryWeek(dateStr)) return PROGRAM_C_DELOAD_RIR;
+  return typeof slotRir==='number' ? slotRir : lib;
+}
+/** D7: in a program_c deload, an increase that has not been lifted yet waits for the next normal session. */
+function deloadLoadFor(st, dateStr){
+  const last = (st.history||[]).filter(h=>h.date<dateStr && !isRecoveryWeek(h.date)).sort((a,b)=>a.date.localeCompare(b.date)).pop();
+  if(!last) return st.currentLoad;
+  const adj = (st.manualAdjustments||[]).slice(-1)[0];
+  const pending = !!st.lastAction && st.lastAction.action==='increase_load' && st.lastAction.date===last.date && !(adj && adj.date>last.date);
+  return pending && last.topLoad>0 && st.currentLoad>last.topLoad ? last.topLoad : st.currentLoad;
+}
+/* D8: these lifts increase only by a step the person has entered from their own equipment. */
+const STEP_REQUIRED = ['standing-cable-curl','bayesian-cable-curl','single-arm-cable-curl','hip-adductor-machine','incline-machine-press','bulgarian-split-squat'];
+function programWeekLabel(log){
+  return log.programVersionId==='program_c' ? (programCCycle(log.date)==='DELOAD' ? 'DELOAD' : 'WEEK '+programCCycle(log.date)) : weekTemplateFor(log.weekInBlock);
+}
+
 /** Is this date inside a Pivot (deload/recovery) week of the 4-week rotation? Phase 3.1/3.2:
  *  this is the ONE deload authority now — no separate settings.deloadWeeks system. Legacy-era
  *  dates (before PROGRAM_B_START) are never a Pivot week; the legacy program has no rotation. */
@@ -3660,6 +3837,8 @@ function isPivotWeek(dateStr){
  *  plus which weekday's content it actually is (sourceWeekday), since that's what should
  *  be recorded on the log for score/history lookups, not the raw calendar weekday. */
 function programEraTemplateFor(dateStr){
+  // Never fall back to an older programme for a program_c date: block instead.
+  if(dateStr>=PROGRAM_C_START) return programCProblems().length ? programCBlockedWeek() : programCTemplate(programCCycle(dateStr));
   return dateStr>=PROGRAM_B_START
     ? weekTemplateObj(weekTemplateFor(Math.floor(daysBetween(PROGRAM_B_WEEK_ANCHOR, dateStr)/7) + 1))
     : LEGACY_PROGRAM;
@@ -3702,7 +3881,7 @@ const MUSCLE_LABELS = {
   upperChest:'Upper Chest', chest:'Chest', sideDelts:'Side Delts', rearDelts:'Rear Delts', frontDelts:'Front Delts',
   lats:'Lats', midBack:'Mid Back', upperBack:'Upper Back', traps:'Traps', biceps:'Biceps', triceps:'Triceps',
   forearms:'Forearms', quads:'Quads', hamstrings:'Hamstrings', calves:'Calves', core:'Core', glutes:'Glutes',
-  lowerBack:'Lower Back', serratus:'Serratus', obliques:'Obliques', hipFlexors:'Hip Flexors', rotatorCuff:'Rotator Cuff'
+  lowerBack:'Lower Back', serratus:'Serratus', obliques:'Obliques', hipFlexors:'Hip Flexors', rotatorCuff:'Rotator Cuff', adductors:'Adductors'
 };
 // Muscles surfaced on the dashboard heat map (priority list first, per spec)
 const HEATMAP_MUSCLES = ['upperChest','sideDelts','rearDelts','lats','biceps','triceps','chest','quads','hamstrings','calves','core','midBack'];
@@ -4717,9 +4896,15 @@ const STORE = {
     // "Recommended Target" kept quoting the stale, too-low number. Runs exactly once: fully
     // replays every exercise's logged history through the corrected engine so currentLoad
     // self-corrects immediately, rather than waiting for each exercise's next session.
+    // Phase 2: this one-time replay used to re-derive EVERY prescription under whatever rule was live, which meant importing an older backup (no flag) could silently
+    // rewrite saved prescriptions. Saved working prescriptions are now preserved: the flag is set without replaying. History is only replayed when a log is edited or deleted.
     if(!this.data.meta.progressionReconciledV1){
-      Object.keys(this.data.exerciseState||{}).forEach(exId=>{ if(EXLIB[exId]) ENGINE_PROG.recompute(exId); });
       this.data.meta.progressionReconciledV1 = true;
+    }
+    // Phase 2: logic version 2 (two-exposure progression, first-exposure PR baseline, adherence rules). One restorable snapshot before the first run of the new logic on existing data.
+    if((this.data.meta.logicVersion||1) < 2){
+      if((this.data.workoutLogs||[]).length){ try{ snapshotBackup('before-logic-v2'); }catch(e){ console.warn('logic-v2 snapshot failed', e); } }
+      this.data.meta.logicVersion = 2;
     }
     // Bug fix: buildDefaultState() never set exerciseState[id].unit before this fix, so
     // bodyweight exercises (e.g. back extension, hanging leg raise) were silently treated
@@ -4769,8 +4954,7 @@ const STORE = {
     if(!this.data.meta.logBlockBackfilledV1){
       (this.data.workoutLogs||[]).forEach(log=>{
         if(log.programVersionId!=null) return; // already set (saved after this feature existed)
-        log.programVersionId = log.date>=PROGRAM_B_START ? 'program_b' : 'legacy';
-        log.weekInBlock = log.date>=PROGRAM_B_START ? (Math.floor(daysBetween(PROGRAM_B_WEEK_ANCHOR, log.date)/7) + 1) : null;
+        Object.assign(log, programStampFor(log.date));
       });
       this.data.meta.logBlockBackfilledV1 = true;
     }
@@ -4836,6 +5020,7 @@ const ENGINE_PROG = {
     const def = EXLIB[exId];
     const st = STORE.data.exerciseState[exId];
     if(st.unit==='bw') return 0;
+    if(STEP_REQUIRED.includes(exId)) return Number(STORE.data.exerciseState[exId]?.stepKg)||0;
     if(typeof def.increment === 'number') return def.increment;
     return 2.5; // uniform 2.5kg jump for every lift — the smallest real plate/pin increment worth prescribing
   },
@@ -5384,9 +5569,14 @@ const ENGINE_PR = {
       const first = hist.length ? hist[0].date : null;
       const pb = {load:0,e1rm:0,volume:0,reps:0};
       if(first) old.filter(p=>p.exerciseId===exId && p.date<first).forEach(p=>{ out.push(p); const k=seedKey[p.type]; const v=parseFloat(p.value); if(k && v>pb[k]) pb[k]=v; });
+      // Phase 2: the FIRST exposure to an exercise only sets the baseline - there is nothing to beat, so it records no PR. A baseline already
+      // exists when older PRs seeded pb (history older than the retained window was trimmed), in which case the first retained session is judged normally.
+      let hasBaseline = pb.load>0 || pb.volume>0 || pb.e1rm>0 || pb.reps>0;
       hist.forEach(h=>{
         if(!h.sets || !h.sets.length) return;
-        this._evaluate(def, pb, h).forEach(x=>{
+        const hits = this._evaluate(def, pb, h);
+        if(!hasBaseline){ hasBaseline = true; return; }
+        hits.forEach(x=>{
           out.push({id:idOf.get(exId+'|'+h.date+'|'+x.type) || uid('pr'), date:h.date, exerciseId:exId, exerciseName:def.name, type:x.type, value:x.value});
         });
       });
@@ -5508,7 +5698,7 @@ const ENGINE_GAM = {
     {id:'priority_focus', label:'Priority Built', icon:'🛡️', test:d=>PRIORITY_MUSCLES.every(m=> exercisesForMuscle(m).some(id=>d.exerciseState[id]?.history.length>=4))}, // Phase 1: any real contributor, not primary-only
     // Gamification rebuild: 10 new achievements, all from data the app already tracks —
     // none are unguessable or arbitrary; each test reads real stored state.
-    {id:'deload_survived', label:'Deload Survived', icon:'🧘', test:d=>d.workoutLogs.some(l=>l.status==='completed' && l.weekInBlock!=null && weekTemplateFor(l.weekInBlock)==='PIVOT')},
+    {id:'deload_survived', label:'Deload Survived', icon:'🧘', test:d=>d.workoutLogs.some(l=>l.status==='completed' && l.weekInBlock!=null && (l.programVersionId==='program_c' ? (programCCycle(l.date)==='DELOAD'?'PIVOT':'') : weekTemplateFor(l.weekInBlock))==='PIVOT')},
     {id:'all_priority_recovered', label:'Fully Recovered', icon:'✅', test:d=>PRIORITY_MUSCLES.every(m=>{const s=ENGINE_REC.muscleScore(m); return s.status!=='untrained' && s.score>=80;})},
     {id:'volume_in_range_week', label:'Volume Dialed In', icon:'📐', test:d=>PRIORITY_MUSCLES.every(m=>{const v=ENGINE_VOLUME.status(m); return v && v.label==='In Range';})},
     {id:'measurement_habit', label:'Measurement Habit', icon:'📏', test:d=>d.measurements.length>=4, progressOf:d=>({have:Math.min(d.measurements.length,4), need:4})},
@@ -5596,14 +5786,19 @@ const SKIP_REASONS = {illness:'Illness', travel:'Travel', injury:'Injury / recov
 function skipReasonOf(ds){ const v = STORE.data.skippedDays && STORE.data.skippedDays[ds]; if(!v) return null; if(typeof v==='object') return SKIP_REASONS[v.reason]?v.reason:'other'; return 'earlier'; }
 const ADHERENCE = {
   /** first date the app has evidence you were training = earliest saved workout. Nothing before it is ever a miss. null = nothing logged. */
-  startDate(){ let m=null; (STORE.data.workoutLogs||[]).forEach(l=>{ if(l && typeof l.date==='string' && l.status!=='abandoned' && (m===null||l.date<m)) m=l.date; }); return m; },
+  /** A log saved long after its own date (finishedAt more than 3 days after that date) was back-filled: it is evidence of training but must not
+   *  move the start of tracking, otherwise one old entry turns every scheduled day since into a miss. Logs without finishedAt (legacy) count as normal. */
+  _backfilled(l){ const f=Number(l && l.finishedAt); if(!(f>0) || typeof l.date!=='string') return false; const dayEnd=Date.parse(l.date+'T23:59:59'); return Number.isFinite(dayEnd) && f>dayEnd+3*86400000; },
+  startDate(){ let m=null, any=null; (STORE.data.workoutLogs||[]).forEach(l=>{ if(l && typeof l.date==='string' && l.status!=='abandoned'){ if(any===null||l.date<any) any=l.date; if(!ADHERENCE._backfilled(l) && (m===null||l.date<m)) m=l.date; } }); return m!==null ? m : any; },
   _perf(l){ let perf=0, legacy=0; (l.exercises||[]).forEach(e=>(e && e.sets||[]).forEach(s=>{ if(!s||s.warmup) return; if(s.done===undefined){ if(Number(s.reps)>0) legacy++; } else if(isPerformedSet(s)) perf++; })); return {perf, legacy}; },
   /** ONE rule for one calendar date. state: not_scheduled | before_start | excused | pending | missed | partial | done */
   day(ds){
     const A = ETA_CFG.adherence, prog = programForDate(ds).prog, start = ADHERENCE.startDate();
     if(!(prog && !prog.rest)) return {ds, state:'not_scheduled', credit:null};              // rest and unscheduled days are never missed
-    if(start===null || ds<start) return {ds, state:'before_start', credit:null};           // before the app had any training evidence
-    const logs = (STORE.data.workoutLogs||[]).filter(l=>l && l.date===ds && l.status!=='abandoned');
+    let logs = (STORE.data.workoutLogs||[]).filter(l=>l && l.date===ds && l.status!=='abandoned');
+    if(!logs.length && (start===null || ds<start)) return {ds, state:'before_start', credit:null};   // before the app had any training evidence (a back-filled log on its own day still earns its credit)
+    // Phase 2: records that share a sessionId are one session saved twice, not two sessions. Keep the one with the most performed sets. Logs without a sessionId stay distinct.
+    { const seen=new Map(), keep=[]; logs.forEach(l=>{ const k=l.sessionId; if(!k){ keep.push(l); return; } const cur=seen.get(k); const p=ADHERENCE._perf(l).perf; if(!cur||p>cur.p){ seen.set(k,{p,l}); } }); seen.forEach(v=>keep.push(v.l)); logs=keep; }
     if(!logs.length){
       if(isDaySkipped(ds)) return {ds, state:'excused', credit:null, reason:skipReasonOf(ds)};
       if(ds===todayStr()) return {ds, state:'pending', credit:null};                        // today's session is still to come
@@ -5709,11 +5904,13 @@ const ETA_MODEL = {
       const evidence = i.pct==null ? 'insufficient' : (i.reached ? 'reached' : (dates.length<3 ? 'preliminary' : 'well_supported'));
       return {field:i.key, label:i.label, tier:i.tier, weight:i.weight, unit:i.unit, targetValue:ETA_MODEL._r4(i.target), baseline:{value:ETA_MODEL._r4(i.base), date:i.baseDate||null}, latest:{value:ETA_MODEL._r4(i.cur), date:i.curDate||null}, readings:ser.length, distinctDates:dates.length,
         attainmentPct:i.pct==null?null:Math.round(i.pct*100)/100, attainmentRounded:i.pct==null?null:Math.round(i.pct), percentLeft:MUSCLE_PROGRESS.left(i.pct),
-        evidenceStatus:evidence, preliminary:evidence==='preliminary', trendStatus:pace.status, perWeek:pace.perWeek!=null?_dm2(pace.perWeek):null, r2:pace.r2!=null?Math.round(pace.r2*1000)/1000:null,
+        evidenceStatus:evidence, preliminary:evidence==='preliminary', trendStatus:pace.status, measurementDates:dates,
         method: i.key==='vtaper' ? '(latest ratio - first ratio) / (target ratio - first ratio), only on dates where shoulders and waist were both measured' : '(latest - first valid reading) / (saved target - first valid reading), clamped 0..100; 100 when the target is reached'}; });
-    const groups = MUSCLE_PROGRESS.groups(items).map(g=>({key:g.key, label:g.label, covers:g.covers, state:g.state, evidence:g.evidence, attainmentPct:g.pct, percentLeft:MUSCLE_PROGRESS.left(g.pct), basis:g.basis, fields:g.fields, combination:g.key==='arms'?'simple mean of the flexed and relaxed attainments, rounded once':'single measurement'}));
-    const timeline = {status:T.status, kind:T.kind, lowerBound:T.lowerBound, realistic:T.realistic, optimistic:T.optimistic, optimisticPartial:T.optimisticPartial||null, overall:T.overall, finishLine:{overallPct:cfg.finishPct, priorityFloorPct:cfg.priorityFloorPct}, coverage:T.coverage||null, verification:T.verification||null, lowerBoundReasons:T.blockerGroups||null, heldBack:T.heldBack||[], confidence:T.confidence||null, consistency:T.consistency||null};
-    return {build:'C12', generatedOn:todayStr(), readOnly:true, definition:'Attainment = progress from the earliest valid measurement toward the saved target. Percent left = 100 - rounded attainment. It is not muscle mass, muscle growth, genetic potential or the amount of muscle missing.', targets, groups, timeline};
+    const groups = MUSCLE_PROGRESS.groups().map(g=>({key:g.key, label:g.label, covers:g.covers, state:g.state, evidence:g.evidence, attainmentPct:g.pct, percentLeft:MUSCLE_PROGRESS.left(g.pct), basis:g.basis, fields:g.fields, combination:g.key==='arms'?'simple mean of the flexed and relaxed attainments, rounded once':'single measurement'}));
+    const g = T.blockerGroups||{}, v = T.verification||{};
+    const timeline = {legacyEta:'suppressed', coverage:T.coverage||null, unverifiedTargets:v.unverifiedTargets||[], priorityGaps:(v.priorityGaps||[]).map(p=>({key:p.key,label:p.label,why:p.why})),
+      blockers:g, heldBack:(T.heldBack||[]).map(h=>({key:h.key,label:h.label,reason:h.kind||'below_priority_floor'}))};
+    return {build:'C12', generatedOn:todayStr(), readOnly:true, diagnostic:true, note:'Diagnostic only. The legacy ETA is suppressed: no forecast is included.', definition:'Attainment = progress from the earliest valid measurement toward the saved target. Percent left = 100 - rounded attainment. It is not muscle mass, muscle growth, genetic potential or the amount of muscle missing.', targets, groups, timeline};
   },
   /** weeks until (Overall >= finish line) and (each priority item >= floor) given per-item weekly rates (fractions of the journey) */
   _solve(inc, rates){
@@ -5808,6 +6005,39 @@ const ETA_MODEL = {
 /** ONE per-muscle target-attainment model (C9). Percentage = progress toward YOUR configured target, measured by tape. Training volume and strength never change it.
  *  Several muscles can share ONE circumference measurement (all three delts share the shoulder tape, biceps and triceps share the arm tape, chest and upper chest share the chest tape,
  *  quads/hamstrings/glutes share the thigh tape). They are therefore reported as ONE measurement group with one percentage; the app never presents them as independent per-muscle measurements. */
+/* r3: the body map reads its own field list, so a later change to the ETA targets cannot alter it. */
+const BODY_MAP_FIELDS = {   // tier priority = your three highest priorities (weight x2, floor 75%); secondary = arms; standard / light = the rest
+    chest:{label:'Chest / upper chest', tier:'priority', weight:2, area:'Upper chest', unit:'in', kind:'in'},
+    shoulders:{label:'Shoulders / side delts', tier:'priority', weight:2, area:'Shoulders', unit:'in', kind:'in'},
+    vtaper:{label:'V-taper (shoulder : waist)', tier:'priority', weight:2, area:'Lats / V-taper', unit:'', kind:'ratio'},
+    armFlexed:{label:'Arm (flexed)', tier:'secondary', weight:0.75, unit:'in', kind:'in'},
+    armRelaxed:{label:'Arm (relaxed)', tier:'secondary', weight:0.75, unit:'in', kind:'in'},
+    waist:{label:'Waist', tier:'standard', weight:1, unit:'in', kind:'in'},
+    bodyFat:{label:'Body fat', tier:'standard', weight:1, unit:'%', kind:'pct'},
+    weight:{label:'Weight', tier:'standard', weight:1, unit:'kg', kind:'kg'},
+    thigh:{label:'Thigh', tier:'standard', weight:1, unit:'in', kind:'in'},
+    calf:{label:'Calf', tier:'light', weight:0.5, unit:'in', kind:'in'},
+    neck:{label:'Neck', tier:'light', weight:0.5, unit:'in', kind:'in'}
+  };
+function bodyMapItems(){
+    const C = BODY_MAP_FIELDS, out = [];
+    const mk = (key, f, series) => ({key, label:C[key].label, tier:C[key].tier, weight:C[key].weight, area:C[key].area||null, unit:C[key].unit, kind:C[key].kind,
+      target:f.target, base:f.baseline?f.baseline.value:null, cur:f.latest?f.latest.value:null, baseDate:f.baseline?f.baseline.date:null, curDate:f.latest?f.latest.date:null, dir:f.dir, pct:f.pct, status:f.status, reached:!!f.reached, series});
+    DREAM_MODEL.fields().forEach(f=>{ if(C[f.field]) out.push(mk(f.field, f, MEAS.series(f.field))); });
+    if(DREAM_TARGETS.value('bodyFat')!=null){ const f = DREAM_MODEL.field('bodyFat'); out.push(mk('bodyFat', f, MEAS.series('bodyFat'))); }
+    const tS = DREAM_TARGETS.value('shoulders'), tW = DREAM_TARGETS.value('waist');
+    if(MEAS.valid(tS) && MEAS.valid(tW)){
+      const mS = new Map(), mW = new Map(); MEAS.series('shoulders').forEach(r=>mS.set(r.date,r.value)); MEAS.series('waist').forEach(r=>mW.set(r.date,r.value));
+      const ser = [...mS.keys()].filter(d=>mW.has(d)).sort().map(d=>({date:d, value:mS.get(d)/mW.get(d)}));
+      const target = tS/tW, it = {key:'vtaper', label:C.vtaper.label, tier:'priority', weight:C.vtaper.weight, area:C.vtaper.area, unit:'', kind:'ratio', target:_dm2(target), base:null, cur:null, dir:0, pct:null, status:'no_data', reached:false, series:ser};
+      if(ser.length){ it.base = ser[0].value; it.cur = ser[ser.length-1].value; it.baseDate = ser[0].date; it.curDate = ser[ser.length-1].date; it.dir = target>it.base?1:-1; it.status='need_second';
+        const reached = it.dir>0 ? it.cur>=target-0.005 : it.cur<=target+0.005;
+        if(reached){ it.pct=100; it.reached=true; it.status='reached'; }
+        else if(ser.length>=2){ it.pct = Math.abs(target-it.base)<1e-9 ? 0 : clamp((it.cur-it.base)*it.dir/Math.abs(target-it.base)*100, 0, 100); it.status='progressing'; } }
+      out.push(it);
+    }
+    return out;
+  }
 const MUSCLE_PROGRESS = {
   GROUPS:[
     {key:'chest',     label:'Upper chest / chest', covers:['upperChest','chest'],               itemKeys:['chest'],                 sub:'Chest tape. No separate upper-chest measurement.', needs:'No confirmed chest target'},
@@ -5841,7 +6071,7 @@ const MUSCLE_PROGRESS = {
     } else if(prelim) out.basis = 'Only two measurement dates so far';
     return out;
   },
-  groups(items){ items = items || ETA_MODEL._items(); return MUSCLE_PROGRESS.GROUPS.map(g=>MUSCLE_PROGRESS._evalGroup(g, items)); },
+  groups(items){ items = items || bodyMapItems(); return MUSCLE_PROGRESS.GROUPS.map(g=>MUSCLE_PROGRESS._evalGroup(g, items)); },
   /** percentage still LEFT to the target = 100 - estimated target attainment (the same rounded attainment shown in Progress). null when there is no measured attainment. */
   left(pct){ return pct==null ? null : Math.max(0, Math.min(100, 100 - Math.round(pct))); },
   /** what is written ON a body region of the opening screen: a number of % left, "—" (no target) or "N/A" (not enough data) */
@@ -5849,7 +6079,7 @@ const MUSCLE_PROGRESS = {
   leftText(r){ const l = MUSCLE_PROGRESS.left(r.pct); return l!=null ? `${r.state==='estimate'?'About ':''}${l}% left to your target${r.state==='estimate'?' (preliminary estimate)':''} (${(r.groupLabel||'').toLowerCase()} measurement${r.sharedWith&&r.sharedWith.length?', shared':''})` : (r.state==='not_enough_data' ? 'Not enough data (N/A)' : 'No target set'); },
   band(pct){ return pct==null ? null : pct<25 ? 0 : pct<50 ? 1 : pct<75 ? 2 : pct<90 ? 3 : 4; },
   evaluate(muscle, items){
-    items = items || ETA_MODEL._items();
+    items = items || bodyMapItems();
     let label = muscle, support = null; try{ const e = MUSCLE_MODEL.evaluate(muscle); label = e.label||muscle; support = e.status||null; }catch(e){}
     const out = {muscle, label, pct:null, state:'no_target', basis:null, note:'', support, groupKey:null, groupLabel:null, sharedWith:[], statusText:'No target set'};
     const g = MUSCLE_PROGRESS.groupOf(muscle);
@@ -5865,7 +6095,7 @@ const MUSCLE_PROGRESS = {
     out.statusText = ge.pct!=null ? `${ge.pct}% of target${ge.state==='estimate'?' (preliminary estimate)':''} (${g.label.toLowerCase()} measurement${out.sharedWith.length?', shared':''})` : (ge.state==='not_enough_data' ? 'Not enough data' : 'No target set');
     return out;
   },
-  all(){ const items = ETA_MODEL._items(); return MUSCLE_CFG.muscles.map(m=>MUSCLE_PROGRESS.evaluate(m, items)); }
+  all(){ const items = bodyMapItems(); return MUSCLE_CFG.muscles.map(m=>MUSCLE_PROGRESS.evaluate(m, items)); }
 };
 
 /** SINGLE adherence rule for one calendar date (used by every report/ring/rate).
@@ -6021,13 +6251,13 @@ function thisWeekSummaryHtml(){
     ['Average Workout Duration', avgDuration==null ? (logs.length ? 'Not recorded' : '—') : `${avgDuration} min`],
     ['Working Sets (this week)', workingSets],
     ['Average Reps', avgReps],
-    ['Consistency', `${consistency}%`],
+    ['Last 7 days', `${consistency}%`, (()=>{ const t=trainingCompletion(7,true); return `${t.done} of ${t.scheduled} sessions (gym + HIIT)${t.credit>t.done?'<br>Percentage includes partial credit.':''}`; })()],
     ['Dream Physique', DREAM_LEVEL.text(dream)],
   ];
   return `
     <div class="section-title"><h3>This Week</h3></div>
     <div class="card">
-      ${rows.map(([label,val])=>`<div class="list-row"><div class="list-row-main"><div class="list-row-title">${label}</div></div><div class="sval" style="font-size:16px;">${val}</div></div>`).join('')}
+      ${rows.map(([label,val,note])=>`<div class="list-row"><div class="list-row-main"><div class="list-row-title">${label}</div>${note?`<div class="tiny" style="color:var(--text-dim);">${note}</div>`:''}</div><div class="sval" style="font-size:16px;">${val}</div></div>`).join('')}
     </div>
   `;
 }
@@ -6501,7 +6731,7 @@ function streakMomentumHtml(){
         ${ringSVG(mom.pct, momColor, 52, {animate:true, ariaLabel:`Weekly momentum ${mom.pct} percent, ${mom.done} of ${mom.scheduled} sessions.`})}
         <div class="ring-label"><span class="num" style="color:${momColor};font-size:13px;">${mom.done}/${mom.scheduled||0}</span></div>
       </div>
-      <div><div class="tiny" style="color:var(--text-dim);">This Week's Momentum</div><div style="font-weight:700;margin-top:2px;">${mom.pct}% of scheduled sessions</div></div>
+      <div><div class="tiny" style="color:var(--text-dim);">Week so far</div><div style="font-weight:700;margin-top:2px;">${mom.pct}% · ${mom.done} of ${mom.scheduled} sessions (gym + HIIT)</div>${mom.credit>mom.done?'<div class="tiny partial-note">Percentage includes partial credit.</div>':''}</div>
     </div>
     <div style="text-align:right;">
       <div style="font-size:20px;">🔥 ${g.streak}</div>
@@ -6539,7 +6769,7 @@ UI.dashboard = function(){
     <p class="rpg-note home-note">Physique assessment. Separate from Player Level and XP.</p>
     ${dreamPhysiqueBarHtml(dream)}
     <div class="card home-glance">
-      <div class="list-row"><div class="list-row-main"><div class="list-row-title">Weekly Workout Adherence</div></div><div class="sval">${ws.scheduled? Math.round(ws.done/ws.scheduled*100)+'%':'—'}</div></div>
+      <div class="list-row"><div class="list-row-main"><div class="list-row-title">Full week progress</div><div class="tiny" style="color:var(--text-dim);">${ws.done} of ${ws.scheduled} sessions (gym + HIIT)</div>${ADHERENCE.day(todayStr()).state==='pending'?'<div class="tiny" id="todayNote">Today\'s gym session isn\'t counted yet.</div>':''}</div><div class="sval">${ws.scheduled? Math.round(ws.done/ws.scheduled*100)+'%':'—'}</div></div>
       <div class="list-row"><div class="list-row-main"><div class="list-row-title">Since Last Week</div></div><div class="sval">${deltaText}</div></div>
     </div>
 
@@ -6549,9 +6779,11 @@ UI.dashboard = function(){
     <div class="section-title"><h3>Muscle Recovery</h3><span class="see-all" onclick="APP.progressTab='recovery'; showScreen('progress');">Full map →</span></div>
     <div class="heat-grid">${HEATMAP_MUSCLES.map(heatCellHtml).join('')}</div>
 
-    ${rpgRecentAchievementsHtml(4)}
-
-    ${rpgMilestonesHtml()}
+    <details id="achMore" ${APP._achOpen?'open':''} ontoggle="APP._achOpen=this.open">
+      <summary class="card mt-14" style="cursor:pointer;font-weight:700;">Achievements &amp; Milestones</summary>
+      ${rpgRecentAchievementsHtml(4)}
+      ${rpgMilestonesHtml()}
+    </details>
   `;
   mountAnimatedRings(el);
   mountCountersAndBars(el);
@@ -6949,7 +7181,7 @@ function muscleMapSvg(view, results, mode){
       pieces.push({m:reg.m, label:r.label, status:rStatus, cx, cy, w, h});
       // opening screen: the number is written ON the region (one label per piece large enough; side delts are tapped but not labelled, their neighbour delt carries the shared number)
       if(mode==='left' && reg.m!=='sideDelts' && reg.m!=='upperChest'){ const lab = MUSCLE_PROGRESS.leftLabel(r);
-        if(!lab.small && Math.min(w,h)>=17) labels.push(`<text class="mm-left" data-muscle="${jsq(reg.m)}" x="${cx.toFixed(1)}" y="${(cy+6.5).toFixed(1)}" text-anchor="middle" font-size="18" font-weight="800" fill="#ffffff" stroke="#10151f" stroke-width="3.4" paint-order="stroke" stroke-linejoin="round" pointer-events="none" aria-hidden="true">${lab.text}</text>`);
+        if(!lab.small && Math.min(w,h)>=17) labels.push(`<text class="mm-left" data-muscle="${jsq(reg.m)}" x="${(cx + (reg.m==='glutes' ? (cx<120?-9:9) : 0)).toFixed(1)}" y="${(cy+6.5).toFixed(1)}" text-anchor="middle" font-size="18" font-weight="800" fill="#ffffff" stroke="#10151f" stroke-width="3.4" paint-order="stroke" stroke-linejoin="round" pointer-events="none" aria-hidden="true">${lab.text}</text>`);
         else if(lab.small && Math.min(w,h)>=24) labels.push(`<text class="mm-left mm-left-none" data-muscle="${jsq(reg.m)}" x="${cx.toFixed(1)}" y="${(cy+5).toFixed(1)}" text-anchor="middle" font-size="${lab.text==='N/A'?12:15}" font-weight="700" fill="#6f6a5e" pointer-events="none" aria-hidden="true">${lab.text}</text>`); }
       // status is never colour-only: a glyph (✓ → !) on every piece large enough to hold one; hatching marks Insufficient Data
       if(st.glyph && Math.min(w,h)>=18) glyphs.push(`<text x="${cx.toFixed(1)}" y="${(cy+4.5).toFixed(1)}" text-anchor="middle" font-size="13" font-weight="800" fill="#ffffff" pointer-events="none" aria-hidden="true">${st.glyph}</text>`);
@@ -7052,30 +7284,26 @@ function openMuscleDetail(muscle){
     <div class="section-title"><h3>Related measurement</h3></div><div class="card">${ctx}</div>`);
 }
 
+function dreamEvidenceRowHtml(f, field, note){
+  const label = f ? f.label : (MEAS_LABELS_R3[field]||field);
+  if(!f) return `<div style="padding:8px 0;border-top:1px solid var(--line);"><b>${escapeHtml(label)}</b><div class="tiny">No confirmed target</div>${note}</div>`;
+  const n = _dmUnique((MEAS.series(field)||[]).map(r=>r.date)).length;
+  const now = f.latest ? `${f.latest.value}${f.unit} on ${humanDate(f.latest.date)}` : 'not measured';
+  const gap = !f.latest ? '' : (f.reached ? ' · latest reading is at target' : ` · ${f.remaining}${f.unit} to ${f.dir>0?'gain':'lose'}`);
+  return `<div style="padding:8px 0;border-top:1px solid var(--line);"><b>${escapeHtml(label)}</b><div class="tiny">Latest ${now} · target ${f.target}${f.unit}${gap}</div><div class="tiny" style="color:var(--text-tertiary);">${n} recorded date${n===1?'':'s'} (single readings)</div>${note}</div>`;
+}
+const MEAS_LABELS_R3 = {chest:'Chest', shoulders:'Shoulders', waist:'Waist', armFlexed:'Arm (flexed)', armRelaxed:'Arm (relaxed)', thigh:'Thigh', calf:'Calf', neck:'Neck'};
+/** r3: the legacy ETA is not shown. This card lists recorded facts only; no v2 trend or gate is evaluated. */
 function dreamTimelineHtml(){
-  const T = DREAM_MODEL.timeline(), E = ETA_CFG, c = T.consistency||{}, cv = T.coverage;
-  const box = (label, o, lb) => `<div class="stat-box"><div class="sval" style="font-size:16px;">${lb?'at least ':''}${o.weeks} wk</div><div class="slabel">${label}</div><div class="tiny" style="margin-top:2px;">around ${_dmFmtDate(o.date)}</div></div>`;
-  let body;
-  if(T.status==='no_targets') body = `<p class="subtle mt-6">No Dream targets are set, so there is no timeline.</p>`;
-  else if(T.status==='not_enough') body = `<p class="subtle mt-6"><b>Not enough information yet.</b> An overall estimate needs at least 2 confirmed targets that each have readings on two different dates (you have ${cv?cv.includedItems:0} of ${cv?cv.confirmedItems:0}). ${T.missing&&T.missing.length?escapeHtml(T.missing.join(', '))+' still need data.':''}</p>`;
-  else if(T.status==='reached') body = `<p class="subtle mt-6"><b>Dream Physique finish line verified.</b> Overall ${T.overall.pct}%, every top priority at ${E.priorityFloorPct}%+, and every confirmed target has been measured.</p>`;
-  else if(T.status==='at_finish_unverified') body = `<p class="subtle mt-6"><b>90% reached among your measurable targets (overall ${T.overall.pct}%), but the Dream Physique finish line is NOT verified.</b> ${dreamVerificationGapText(T)}</p>`;
-  else if(T.status==='no_pace') body = `<p class="subtle mt-6"><b>No overall date yet.</b> Overall is ${T.overall.pct}% of the way, but the measurements do not show a steady move toward the targets${T.blockers&&T.blockers.length?` (${escapeHtml(T.blockers.join(', '))})`:''}.${T.missingPace&&T.missingPace.length?` Still needs ${E.pace.minReadings}+ readings over ${E.pace.minSpanDays}+ days: ${escapeHtml(T.missingPace.join(', '))}.`:''}</p>`;
-  else if(T.lowerBound) body = `<div class="stat-grid mt-6">${box('At least', T.realistic, true)}</div>
-      <p class="tiny mt-6"><b>At least ${T.realistic.weeks} weeks.</b> Only the targets that currently have reliable progress data are counted, so this is a lower bound for the whole physique and no optimistic figure is shown. The rest cannot be projected yet.${T.kind==='partial'?` Partial estimate: ${cv.includedItems} of ${cv.confirmedItems} confirmed targets have enough data.`:''}${T.verification&&!T.verification.verified?' <b>The finish line can only be verified once these are measured:</b> '+dreamVerificationGapText(T)+' ':''}</p>${dreamBlockerBreakdownHtml(T)}`;
-  else body = `<div class="stat-grid mt-6">${box('Realistic', T.realistic, false)}${T.optimistic?box('Optimistic', T.optimistic, false):''}</div>
-      <p class="tiny mt-6">${T.kind==='partial'?`<b>Partial estimate</b>: ${cv.includedItems} of ${cv.confirmedItems} confirmed targets have enough data${T.priority.some(p=>p.state!=='ok')?', and not every top priority can be checked':''}. `:''}Confidence: ${T.confidence}.${T.verification&&!T.verification.verified?' <b>The finish line can only be verified once these are measured:</b> '+dreamVerificationGapText(T)+' ':''}</p>${dreamBlockerBreakdownHtml(T)}`;
-  const prio = (T.priority||[]).map(p=>{ const v = p.state==='ok' ? `${p.pct}% ${p.floorMet?'✓':'· below floor'}` : (p.state==='no_target'?'No target set':'Not enough data');
-    return `<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 0;"><span>${escapeHtml(p.label)}${p.note?`<span class="tiny" style="display:block;color:var(--text-tertiary);">${escapeHtml(p.note)}</span>`:''}</span><b style="text-align:right;">${v}</b></div>`; }).join('');
-  const weak = (T.weak||[]).filter(w=>w.tier!=='priority').slice(0,6).map(w=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:4px 0;"><span>${escapeHtml(w.label)}</span><span>${w.pct}%${w.belowFloor?' · below floor':''}</span></div>`).join('');
-  const cons = c.display!=null ? `Last 28 days: <b>${c.display}%</b> consistency (${c.partial28?c.partial28+' partial, ':''}${c.missed28} missed${c.excused28?', '+c.excused28+' excused':''}).` : 'Consistency needs your first logged workout.';
-  const overall = T.overall ? `<p class="tiny mt-6">Overall: <b>${T.overall.pct}%</b> toward your confirmed targets. Finish line: ${E.finishPct}% overall <i>and</i> each top priority at ${E.priorityFloorPct}%+.</p>` : '';
-  return `<div class="card mt-14"><div class="eyebrow">Estimated time to your Dream Physique</div>${body}${overall}
-    ${prio?`<div class="eyebrow mt-10">Top priorities</div><div class="tiny" style="line-height:1.4;">${prio}</div>`:''}
-    ${weak?`<div class="eyebrow mt-10">Other targets still below 100%</div><div class="tiny" style="line-height:1.4;">${weak}</div>`:''}
-    <div class="eyebrow mt-10">Training consistency</div><p class="tiny" style="margin-top:4px;">${cons}${c.evidence?'':' Needs about '+E.adherence.minEligible+' scheduled sessions before it affects the estimate.'}</p>
-    <p class="tiny mt-10" style="line-height:1.5;">Estimates, not guarantees. Pace comes from your own measurements over the last ${E.pace.windowDays} days, scaled by how your recent consistency compares with the consistency those measurements were made under. Excused sessions, rest days and days before your first workout never count as missed. HIIT is not used. Strength can nudge a pace that measurements already show, but cannot create progress.</p>
-    <p class="tiny mt-10" style="line-height:1.5;"><b>What the percentages mean.</b> Attainment is progress from your first recorded measurement toward the target you saved; percent left is 100 minus that. It is not muscle mass, muscle growth, genetic potential or the amount of muscle missing.</p></div>`;
+  const fs = DREAM_MODEL.fields(), get = k => fs.find(x=>x.field===k);
+  const tiny = t => `<div class="tiny" style="color:var(--text-tertiary);">${t}</div>`;
+  const req = ['chest','shoulders','waist'].map(k=>dreamEvidenceRowHtml(get(k), k, tiny('Protocol measurements: none recorded'+(k==='shoulders'?' · measurement method not confirmed':'')))).join('');
+  const sec = ['armFlexed','armRelaxed','thigh','calf','neck'].map(k=>dreamEvidenceRowHtml(get(k), k, '')).join('');
+  return `<div class="card mt-14" id="dreamEtaStatus"><div class="eyebrow">Dream Physique ETA</div><h3 class="mt-6">No reliable date yet</h3>
+    <p class="subtle mt-6" style="line-height:1.5;">A date will appear only when chest, shoulders and waist each have confirmed, recent protocol measurements, a trustworthy trend and sufficient gym-training evidence.</p>
+    <div class="eyebrow mt-10">Required targets</div>${req}
+    <p class="tiny mt-6">Trend and gym-training evidence are not assessed yet. There is no direct lat measurement.</p>
+    <details class="mt-10"><summary class="eyebrow" style="cursor:pointer;">Secondary targets (never set a date)</summary>${sec}</details></div>`;
 }
 function dreamBlockerBreakdownHtml(T){
   const g = T.blockerGroups; if(!g) return '';
@@ -7091,16 +7319,16 @@ function dreamTraceCardHtml(){
   const rows = t.targets.map(r=>`<div style="padding:8px 0;border-top:1px solid var(--line);"><b>${escapeHtml(r.label)}</b> <span style="color:var(--text-dim);">(${escapeHtml(r.field)}, ${r.tier})</span>
     <div>Saved target ${d(r.targetValue)}${escapeHtml(r.unit||'')} · first reading ${d(r.baseline.value)} on ${d(r.baseline.date)} · latest ${d(r.latest.value)} on ${d(r.latest.date)} · ${r.readings} readings on ${r.distinctDates} dates</div>
     <div>Attainment ${r.attainmentRounded==null?'—':r.attainmentRounded+'%'} (${r.attainmentPct==null?'—':r.attainmentPct}) → <b>${r.percentLeft==null?'N/A':r.percentLeft+'% left'}</b></div>
-    <div>Evidence: ${DREAM_EVIDENCE_LABEL[r.evidenceStatus]} · ${r.preliminary?'preliminary':'not preliminary'} · Trend: ${DREAM_TREND_LABEL[r.trendStatus]||r.trendStatus}${r.perWeek!=null?` (${r.perWeek}${escapeHtml(r.unit||'')}/wk)`:''}</div></div>`).join('');
+    <div>Evidence: ${DREAM_EVIDENCE_LABEL[r.evidenceStatus]} · ${r.preliminary?'preliminary':'not preliminary'} · Trend: ${DREAM_TREND_LABEL[r.trendStatus]||r.trendStatus}</div></div>`).join('');
   const grp = t.groups.filter(g=>g.state!=='no_target').map(g=>`<div style="padding:4px 0;"><b>${escapeHtml(g.label)}</b>: ${g.percentLeft==null?(g.state==='not_enough_data'?'N/A':'—'):g.percentLeft+'% left'} · ${escapeHtml(DREAM_EVIDENCE_LABEL[g.evidence]||g.evidence)}${g.basis?` · ${escapeHtml(g.basis)}`:''}</div>`).join('');
   const tl = t.timeline, reasons = [];
-  if(tl.kind==='partial') reasons.push(`Partial: ${tl.coverage?tl.coverage.includedItems+' of '+tl.coverage.confirmedItems+' confirmed targets have usable evidence':'some confirmed targets lack usable evidence'}${tl.verification&&!tl.verification.verified?'; unverified: '+escapeHtml((tl.verification.unverifiedTargets.concat(tl.verification.priorityGaps.map(g=>g.label+' ('+g.why+')'))).join(', ')):''}`);
-  if(tl.lowerBound) reasons.push('Lower bound: only targets with reliable progress are counted. '+Object.entries(tl.lowerBoundReasons||{}).filter(([,v])=>v.length).map(([k,v])=>k.replace(/_/g,' ')+': '+escapeHtml(v.join(', '))).join(' · '));
+  if(tl.unverifiedTargets.length) reasons.push('No usable measurement: '+escapeHtml(tl.unverifiedTargets.join(', ')));
+  Object.entries(tl.blockers).filter(([,v])=>v.length).forEach(([k,v])=>reasons.push(escapeHtml(k.replace(/_/g,' ')+': '+v.join(', '))));
   return `<details class="card mt-14"><summary class="eyebrow" style="cursor:pointer;">Calculation trace (diagnostic)</summary>
     <p class="tiny mt-6" style="line-height:1.5;">Read-only working for every number above. Attainment = (latest - first valid reading) / (saved target - first valid reading), clamped 0 to 100, and 100 once the target is reached. Percent left = 100 - rounded attainment.</p>
     <div class="tiny" style="line-height:1.45;">${rows}</div>
     ${grp?`<div class="eyebrow mt-10">Measurement groups</div><div class="tiny" style="line-height:1.45;">${grp}</div>`:''}
-    <div class="eyebrow mt-10">Timeline</div><div class="tiny" style="line-height:1.45;">Status ${escapeHtml(tl.status)}${tl.kind?' · '+tl.kind:''}${tl.lowerBound?' · lower bound':''}${tl.realistic?' · '+tl.realistic.weeks+' weeks':''}${tl.overall?' · overall '+tl.overall.pct+'%':''}${reasons.length?'<br>'+reasons.join('<br>'):''}</div>
+    <div class="eyebrow mt-10">Dream Physique ETA</div><div class="tiny" style="line-height:1.45;">Legacy ETA suppressed (diagnostic only).${reasons.length?'<br>'+reasons.join('<br>'):''}</div>
     <button class="btn ghost mt-10" onclick="exportDreamTrace()">Export calculation trace (JSON)</button></details>`;
 }
 function exportDreamTrace(){
@@ -7131,18 +7359,13 @@ function dreamMetricsSectionHtml(){
     if(!f.latest) diffTxt = 'Not measured yet';
     else if(f.reached) { diffTxt = 'Target reached'; diffColor='var(--recovered)'; }
     else diffTxt = `${f.remaining}${f.unit} to ${f.dir>0?'gain':'lose'}`;
-    const tr = f.trend ? (f.trend.direction==='toward'?`↗ Moving toward target (${f.trend.perWeek>0?'+':''}${f.trend.perWeek}${f.unit}/wk)`: f.trend.direction==='away'?`↘ Moving away from target (${f.trend.perWeek>0?'+':''}${f.trend.perWeek}${f.unit}/wk)`: f.trend.direction==='at_target'?'At target':'→ Flat recently') : (f.latest?'Recent trend: not enough readings yet':'');
+    const tr = f.trend ? (f.trend.direction==='toward'?'↗ Moving toward target':f.trend.direction==='away'?'↘ Moving away from target':f.trend.direction==='at_target'?'At target':'→ Flat recently') : (f.latest?'Recent trend: not enough readings yet':'');
     const trColor = f.trend ? (f.trend.direction==='toward'?'var(--recovered)':f.trend.direction==='away'?'var(--fatigued)':'var(--text-tertiary)') : 'var(--text-tertiary)';
-    const pr = f.projection;
-    const proj = pr.status==='ok' ? `Realistic ${_dmFmtWeeks(pr.realistic.weeks)} · optimistic ${_dmFmtWeeks(pr.optimistic.weeks)}`
-      : pr.status==='need_data' ? 'Timeline: not enough trend data yet' : pr.status==='flat' ? 'Timeline: flat, no projection' : pr.status==='away' ? 'Timeline: moving away, no projection'
-      : pr.status==='inconsistent' ? 'Timeline: readings too inconsistent' : pr.status==='too_far' ? 'Timeline: more than 5 years at this rate' : '';
     return `<div class="dream-bar-row">
       <div class="dream-bar-head"><span class="dlabel">${escapeHtml(f.label)}</span><span class="dvals">${cur} → ${f.target}${f.unit}</span></div>
       ${f.pct!=null?`<div class="dream-bar-track"><i style="width:${clamp(f.pct,0,100)}%;"></i></div>`:''}
       <div class="tiny" style="margin-top:4px; color:${diffColor};">${diffTxt}${f.latest?` · last measured ${humanDate(f.latest.date)}`:''}</div>
       ${tr?`<div class="tiny" style="color:${trColor};">${tr}</div>`:''}
-      ${proj?`<div class="tiny" style="color:var(--text-tertiary);">${proj}</div>`:''}
       ${f.status==='need_second'?`<div class="tiny" style="color:var(--text-tertiary);">Needs a second reading to show progress</div>`:''}
     </div>`; }).join('');
   const R = DREAM_MODEL.ratios();
@@ -7153,7 +7376,7 @@ function dreamMetricsSectionHtml(){
     <div class="card mt-10">${rows}</div>
     <div class="ratio-tracker">${rbox('Shoulder : Waist', R.shoulderWaist)}${rbox('Chest : Waist', R.chestWaist)}</div>
     <p class="tiny" style="margin-top:6px;">Ratios use your latest real measurements and the targets you saved (target shoulders ÷ target waist).${R.storedMismatch?` A stored ratio of ${R.storedShoulderWaist} disagrees with your saved shoulder and waist targets and is not used.`:''}</p>
-    ${dreamTimelineHtml()}${dreamMusclesCardHtml()}${dreamTraceCardHtml()}`;
+    ${dreamMusclesCardHtml()}${dreamTraceCardHtml()}`;
 }
 function constellationSVG(){
   const positions = {
@@ -7181,21 +7404,30 @@ function constellationSVG(){
 
 /* ---------- WORKOUT ---------- */
 function buildDraft(dateStr){
+  const draft = buildDraftContent(dateStr);
+  if(dateStr>=PROGRAM_C_START) draft.programVersionId = 'program_c';
+  return draft;
+}
+function buildDraftContent(dateStr){
   const source = programForDate(dateStr); // {prog, sourceWeekday} — resolves any move/swap override
   const wd = source.sourceWeekday;
   const prog = source.prog;
-  const overrides = (STORE.data.programOverrides && STORE.data.programOverrides[wd]) || {};
+  // Saved weekday changes belong to the programmes before program_c (program_c storage is a later gate).
+  const overrides = (dateStr<PROGRAM_C_START && STORE.data.programOverrides && STORE.data.programOverrides[wd]) || {};
   // Phase 3.2: a Pivot week overrides the working RIR target for every set this draft builds
   // — a deliberately easier intensity (SCORING.pivotWeek), not the exercise's normal idealRIR.
   // Nothing here touches the volume reduction — that already lives in the Pivot templates.
-  const pivot = isPivotWeek(dateStr);
+  const pivot = isRecoveryWeek(dateStr);
   const pivotRir = round1((SCORING.pivotWeek.rirLo + SCORING.pivotWeek.rirHi) / 2);
   const buildSlot = (exId, slotIndex, p) => {
     const st = STORE.data.exerciseState[exId];
     const def = EXLIB[exId];
     const sets = [];
+    const newProgram = dateStr>=PROGRAM_C_START;
+    const workLoad = newProgram && pivot ? deloadLoadFor(st, dateStr) : st.currentLoad;
+    const rirPlan = newProgram ? plannedRirFor(exId, dateStr, p.rir) : (pivot?pivotRir:def.idealRIR);
     if(def.compound && p.unit!=='bw'){
-      sets.push({warmup:true, reps:8, load: round1(st.currentLoad*0.5), rir:4, done:false, assistedReps:0, rirReported:false});
+      sets.push({warmup:true, reps:8, load: round1(workLoad*0.5), rir:4, done:false, assistedReps:0, rirReported:false});
     }
     // Per-set targets from the double-progression engine (top-set/back-off on a weight
     // increase; weakest-set-last reorder when still chasing reps) — falls back to a
@@ -7204,11 +7436,11 @@ function buildDraft(dateStr){
     // current load, don't chase the last session's targets — maintain, don't progress.
     const targets = (!pivot && st.nextTargets && st.nextTargets.length===p.sets && p.unit!=='bw') ? st.nextTargets : null;
     for(let i=0;i<p.sets;i++){
-      const t0 = targets ? targets[i] : {load:st.currentLoad, reps:p.repHi};
+      const t0 = targets ? targets[i] : {load:workLoad, reps:p.repHi};
       const t = targets ? {load:t0.load, reps:clamp(t0.reps, p.repLo, p.repHi)} : t0; // block range wins over a target carried from another block
-      sets.push({warmup:false, reps:t.reps, load: p.unit==='bw'?0:t.load, rir: pivot?pivotRir:def.idealRIR, done:false, assistedReps:0, rirReported:false});
+      sets.push({warmup:false, reps:t.reps, load: p.unit==='bw'?0:t.load, rir: rirPlan, done:false, assistedReps:0, rirReported:false});
     }
-    return {exerciseId:exId, unit:p.unit, perSide:!!p.perSide, repLo:p.repLo, repHi:p.repHi, prescribedSets:p.sets, sets, notes:'', slotIndex};
+    return {...(newProgram?{targetRir:rirPlan}:{}), exerciseId:exId, unit:p.unit, perSide:!!p.perSide, repLo:p.repLo, repHi:p.repHi, prescribedSets:p.sets, sets, notes:'', slotIndex};
   };
   const exercises = prog.exercises.map((p,slotIndex)=>{
     const subExId = overrides.slotSubs && overrides.slotSubs[slotIndex];
@@ -7296,10 +7528,37 @@ function clearDraftStorage(){
   clearTimeout(_draftSaveT);
   try{ localStorage.removeItem(DRAFT_KEY); }catch(e){}
 }
+/** A draft dated in program_c that the new build did not make for it. New and edit drafts alike. */
+function isStaleProgramDraft(d){
+  if(!(d.date>=PROGRAM_C_START) || d.programVersionId==='program_c') return false;
+  // An edit opened by this build keeps the saved log's own stamp (a session the old build saved after 29 Dec).
+  const log = d.editingLogId && STORE.data.workoutLogs.find(l=>l.id===d.editingLogId);
+  return !(d.builtBy==='a2' && log && log.programVersionId===d.programVersionId);
+}
+/** Keeps every entry of a stale draft; never touches any saved log. */
+function quarantineDraft(raw, d){
+  const qKey = DRAFT_KEY+'_stale_'+Date.now();
+  let copied = false;
+  try{ localStorage.setItem(qKey, raw); copied = true; }
+  catch(e){ try{ localStorage.removeItem(DRAFT_KEY); localStorage.setItem(qKey, raw); copied = true; }
+            catch(e2){ localStorage.setItem(DRAFT_KEY, raw); APP.resumeGuard = true; console.error('Stale draft kept in place', e2); } }
+  if(copied) localStorage.removeItem(DRAFT_KEY);
+  const kept = STORE.data.staleDrafts || (STORE.data.staleDrafts = []);
+  if(!kept.some(k=>JSON.stringify(k.draft)===JSON.stringify(d))){ kept.push({savedAt:Date.now(), seen:false, draft:d}); STORE.save(); }
+}
+/* r3: what counts as "entered or edited". _built is a signature taken when the exercise is first drawn; it is never saved to a log. */
+function draftExerciseSig(de){ return JSON.stringify([(de.sets||[]).map(x=>[!!x.warmup,x.reps,x.load,x.rir,!!x.done,x.assistedReps||0,!!x.rirReported]), de.notes||'']); }
+function draftExerciseHasEntries(de){
+  if((de.notes||'').trim() || (de.sets||[]).some(x=>x.done||x.rirReported||x.assistedReps)) return true;
+  return de._built===undefined || de._built!==draftExerciseSig(de);
+}
 function loadDraftFromStorage(){
   try{
     const raw = localStorage.getItem(DRAFT_KEY);
-    return raw ? JSON.parse(raw) : null;
+    const d = raw ? JSON.parse(raw) : null;
+    if(d && isStaleProgramDraft(d)){ quarantineDraft(raw, d); return null; }
+    if(d && d.exercises) d.exercises.forEach(e=>{ if(e._built===undefined) e._built='restored'; });
+    return d;
   }catch(e){ console.error('Draft load failed, discarding corrupt draft', e); localStorage.removeItem(DRAFT_KEY); return null; }
 }
 function offerDraftResume(){
@@ -7376,7 +7635,12 @@ UI.workout = function(){
 
   let body;
   const editingThisDate = APP.draft && APP.draft.date===dateStr;
-  if(prog.rest){
+  const staleCard = (STORE.data.staleDrafts||[]).filter(k=>!k.seen).map(k=>`<div class="card"><div class="eyebrow">Unfinished entry from the old program</div><p class="subtle">${escapeHtml(k.draft.date)}: not loaded into the new program. Your entries are kept.</p><p class="tiny">${k.draft.exercises.map(e=>escapeHtml((EXLIB[e.exerciseId]?.name||e.exerciseId)+': '+(e.sets.map(x=>x.load+'kg x '+x.reps+(x.done?'':' (not ticked)')).join(', ')+(e.notes?' · note: '+e.notes:'')))).join('<br>')}</p><button class="btn ghost" onclick="STORE.data.staleDrafts.forEach(k=>k.seen=true); STORE.save(); UI.workout();">Hide (kept in your data)</button></div>`).join('');
+  if(prog.blocked && !existingLog){
+    body = `<div class="card"><div class="eyebrow">Program check failed</div><h2 class="mt-6">Logging is disabled</h2>
+      <p class="subtle" style="margin-top:8px; line-height:1.5;">The program for this date does not match its specification, so no older program is shown in its place. Your history is unchanged.</p>
+      <p class="tiny mt-6">${escapeHtml(programCProblems().slice(0,5).join(' · '))}</p></div>`;
+  } else if(prog.rest && !prog.blocked){
     const rec = ENGINE_REC.overall();
     body = `<div class="card">
       <div class="eyebrow">Rest Day</div>
@@ -7397,7 +7661,7 @@ UI.workout = function(){
     body = liveWorkoutHtml(dateStr, prog);
   }
 
-  el.innerHTML = `${dateStripHtml(dateStr)}<div id="workoutBody">${body}</div>`;
+  el.innerHTML = `${dateStripHtml(dateStr)}<div id="workoutBody">${staleCard}${body}</div>`;
   if(!prog.rest && (!existingLog || editingThisDate)) refreshFooterProgress();
 };
 
@@ -7435,6 +7699,7 @@ function dateStripHtml(selectedDate){
 }
 
 function liveWorkoutHtml(dateStr, prog){
+  if(APP.draft) APP.draft.exercises.forEach(e=>{ if(e._built===undefined) e._built = APP.draft.editingLogId ? 'saved' : draftExerciseSig(e); });
   const rec = ENGINE_REC.overall();
   const musclesToday = [...new Set(APP.draft.exercises.map(de=>primaryMuscleOf(de.exerciseId)))];
   const muscleChips = musclesToday.map(m=>{
@@ -7502,8 +7767,8 @@ function exCardHtml(de, idx, autoOpen){
   let hint = ENGINE_PROG.getHint(de.exerciseId);
   const prevSession = st.history[st.history.length-1];
   // On a Pivot week the coach note shown during THIS session is a plain recovery-week note (display only; st.lastAction is untouched).
-  if(SCORING.pivotWeek.suppressProgressionPrompts && isPivotWeek(APP.draft?.date || todayStr())){
-    hint = {action:'pivot_week', message:'Recovery week — maintain, don\'t chase. Target RIR is intentionally higher; hold the load and focus on clean reps.'};
+  if(SCORING.pivotWeek.suppressProgressionPrompts && isRecoveryWeek(APP.draft?.date || todayStr())){
+    hint = {action:'pivot_week', message: (APP.draft?.date||todayStr())>=PROGRAM_C_START ? 'Deload week: target RIR 3 to 4, no failure, no forced reps or drop sets.' :'Recovery week — maintain, don\'t chase. Target RIR is intentionally higher; hold the load and focus on clean reps.'};
   }
   const hintIcon = {pivot_week:'🧘', bw_progress_ready:'💪', insufficient_data:'✨', increase_load:'📈', chase_reps:'🎯', hold:'🛠️', recovery_limited:'🧭', assistance_limited:'🤝', fatigue_or_recovery:'⚠️', regression:'🛠️'}[hint.action]||'💡';
   const priorityMark = def.priority ? `<span class="ex-star" role="img" aria-label="Priority exercise">★</span>` : '';
@@ -7605,6 +7870,7 @@ function openExerciseMenu(idx){
     <div class="menu-list" role="group" aria-label="Exercise actions">
       ${row('Replace exercise','Same muscle group, closest match first',`openSwapExerciseModal(${idx})`)}
       ${row('Technique and history',techSub,`openExerciseDetail('${jsq(de.exerciseId)}')`)}
+      ${row('Adjust working weight',(st&&st.unit!=='bw')?`Saved ${st.currentLoad} kg · changes what is prescribed next, not your history`:'Bodyweight exercise',`openAdjustWeight('${jsq(de.exerciseId)}')`,'',!(st&&st.unit!=='bw'))}
       ${row(de.notes?'Edit note':'Add note','Saved with this session',`openExerciseNote(${idx})`)}
       ${row('Remove last set',working<=1?'An exercise needs at least one working set':'Removes the final working set (undo available)',`removeLastSet(${idx})`,'',working<=1)}
       ${row(de.skipped?'Restore exercise':'Skip today',de.skipped?'Count it in this session again':'Keep it listed but not performed',`toggleSkipExercise(${idx})`)}
@@ -7630,7 +7896,8 @@ function fillTarget(idx){
   // RIR, defeating the Pivot-week intensity override the moment someone used the button
   // instead of entering RIR by hand. Same pivot check buildDraft uses.
   const pivotRir = round1((SCORING.pivotWeek.rirLo + SCORING.pivotWeek.rirHi) / 2);
-  const targetRir = isPivotWeek(APP.draft.date) ? pivotRir : def.idealRIR;
+  const targetRir = APP.draft.date>=PROGRAM_C_START ? (typeof de.targetRir==='number' ? de.targetRir : plannedRirFor(de.exerciseId, APP.draft.date))
+    : (isRecoveryWeek(APP.draft.date) ? pivotRir : def.idealRIR);
   de.sets.forEach(s=>{
     if(s.warmup || s.done) return;
     // Confirm the set's OWN prescribed reps/load as-built (per-set targets from the
@@ -7721,7 +7988,7 @@ function addBonusSet(exIdx){
   const de = APP.draft.exercises[exIdx];
   const workingSets = de.sets.filter(s=>!s.warmup);
   const last = workingSets[workingSets.length-1];
-  de.sets.push({warmup:false, reps: last?last.reps:0, load: last?last.load:0, rir: last?last.rir:EXLIB[de.exerciseId].idealRIR, done:false, assistedReps:0, rirReported:false});
+  de.sets.push({warmup:false, reps: last?last.reps:0, load: last?last.load:0, rir: typeof de.targetRir==='number' ? de.targetRir : (last?last.rir:EXLIB[de.exerciseId].idealRIR), done:false, assistedReps:0, rirReported:false});
   saveDraft();
   UI.workout();
 }
@@ -7822,7 +8089,7 @@ function swapExercise(exIdx, newExId){
     sets.push({warmup:true, reps:8, load: round1(newSt.currentLoad*0.5), rir:4, done:false, assistedReps:0, rirReported:false});
   }
   for(let i=0;i<prescribedSets;i++){
-    sets.push({warmup:false, reps:repHi, load: unit==='bw'?0:newSt.currentLoad, rir: newDef.idealRIR, done:false, assistedReps:0, rirReported:false});
+    sets.push({warmup:false, reps:repHi, load: unit==='bw'?0:newSt.currentLoad, rir: typeof de.targetRir==='number' ? de.targetRir : newDef.idealRIR, done:false, assistedReps:0, rirReported:false});
   }
   const slotIndex = de.slotIndex;
   APP.draft.exercises[exIdx] = {exerciseId:newExId, unit, perSide, repLo, repHi, prescribedSets, sets, notes:'', slotIndex};
@@ -7850,6 +8117,7 @@ function offerSaveSwapToProgram(exIdx, newExId){
   openModal(html);
 }
 function saveSwapToProgram(slotIndex, newExId, wd){
+  if(APP.draft && APP.draft.date>=PROGRAM_C_START){ closeModal(); toast('Saving to the program is not available for the new program yet. Today keeps your change.', 'red'); return; }
   if(!STORE.data.programOverrides[wd]) STORE.data.programOverrides[wd] = {};
   if(!STORE.data.programOverrides[wd].slotSubs) STORE.data.programOverrides[wd].slotSubs = {};
   STORE.data.programOverrides[wd].slotSubs[slotIndex] = newExId;
@@ -7913,7 +8181,7 @@ function addExerciseToWorkout(exId){
   const unit = st.unit==='bw' ? 'bw' : ((templatePrescriptionFor(exId)||{}).unit==='bw' ? 'bw' : 'kg');
   const sets = [];
   if(def.compound && unit!=='bw') sets.push({warmup:true, reps:8, load: round1(st.currentLoad*0.5), rir:4, done:false, assistedReps:0, rirReported:false});
-  for(let i=0;i<prescribedSets;i++) sets.push({warmup:false, reps:repHi, load: unit==='bw'?0:st.currentLoad, rir: def.idealRIR, done:false, assistedReps:0, rirReported:false});
+  for(let i=0;i<prescribedSets;i++) sets.push({warmup:false, reps:repHi, load: unit==='bw'?0:st.currentLoad, rir: plannedRirFor(exId, APP.draft.date), done:false, assistedReps:0, rirReported:false});
   APP.draft.exercises.push({exerciseId:exId, unit, perSide:false, repLo, repHi, prescribedSets, sets, notes:'', slotIndex:null});
   saveDraft();
   UI.workout();
@@ -7930,6 +8198,7 @@ function addExerciseToWorkout(exId){
  *  weekday this session's content actually represents. */
 function saveAddedExerciseToProgram(exId){
   const wd = APP.draft.sourceWeekday;
+  if(APP.draft && APP.draft.date>=PROGRAM_C_START){ closeModal(); toast('Saving to the program is not available for the new program yet. Today keeps your change.', 'red'); return; }
   if(!STORE.data.programOverrides[wd]) STORE.data.programOverrides[wd] = {};
   if(!STORE.data.programOverrides[wd].additions) STORE.data.programOverrides[wd].additions = [];
   if(!STORE.data.programOverrides[wd].additions.includes(exId)) STORE.data.programOverrides[wd].additions.push(exId);
@@ -8070,9 +8339,9 @@ function workoutScoreInputs(log){
     const avgRIRAll = avg(reportedSets.map(x=>reportedRir(x)));
     // effort target = what the session was actually prescribed: the Pivot RIR on a Pivot week, else the ideal of the exercises that have reported sets
     const reportedEx = log.exercises.filter(e=>e.sets.some(x=>!x.warmup && x.reps>0 && reportedRir(x)!==null));
-    const idealAvg = (SCORING.pivotWeek.suppressProgressionPrompts && isPivotWeek(log.date))
+    const idealAvg = (SCORING.pivotWeek.suppressProgressionPrompts && log.date<PROGRAM_C_START && isRecoveryWeek(log.date))
       ? round1((SCORING.pivotWeek.rirLo + SCORING.pivotWeek.rirHi) / 2)
-      : avg(reportedEx.map(e=>EXLIB[e.exerciseId]?.idealRIR ?? 1.5));
+      : avg(reportedEx.map(e=>e.targetRir ?? EXLIB[e.exerciseId]?.idealRIR ?? 1.5));
     return clamp(1 - Math.abs(avgRIRAll-idealAvg)/SCORING.workout.rirTargetToleranceRir, 0, 1);
   })() : (doneSets.length ? null : 0);
   const progressedCount = log.exercises.filter(e=>{
@@ -8171,17 +8440,21 @@ function deleteLog(id, date){
   const idx = STORE.data.workoutLogs.findIndex(l=>l.id===id);
   if(idx===-1) return;
   const log = STORE.data.workoutLogs[idx];
+  const _exSnap = {}; (log.exercises||[]).forEach(e=>{ if(STORE.data.exerciseState[e.exerciseId]) _exSnap[e.exerciseId]=JSON.parse(JSON.stringify(STORE.data.exerciseState[e.exerciseId])); });   // exact pre-delete state, so Undo restores it exactly
   STORE.data.workoutLogs.splice(idx, 1);
   const _sid = log.sessionId||log.id; if(XP_CONFIG.voidOnDelete) LEDGER.voidSession(_sid,'log-deleted');
-  // roll prescriptions back to what they'd be without this workout ever happening
-  ENGINE_PROG.recomputeAffected(log);
+  // history and derived statistics are rebuilt; a saved prescription is only re-derived for the LATEST session of an exercise, and then only after you confirm (see ENGINE_PROG.applyLogChange)
+  const _rx = ENGINE_PROG.applyLogChange('delete', log, null);
+  const _postLen = {}; Object.keys(_exSnap).forEach(id=>{ _postLen[id]=((STORE.data.exerciseState[id]||{}).history||[]).length; });
   ENGINE_PR.rebuild(); // drop PRs that lost their supporting workout
   LEDGER.reconcile();
   STORE.save(); UI.workout();
+  if(_rx && _rx.proposals.length) queueRxProposals(_rx.proposals);
   toastAction('Workout log deleted', 'red', 'Undo', ()=>{
     if(STORE.data.workoutLogs.some(l=>l.id===log.id)) return; // Undo is idempotent: never insert the same log twice
     STORE.data.workoutLogs.splice(Math.min(idx,STORE.data.workoutLogs.length), 0, log);
-    ENGINE_PROG.recomputeAffected(log); // replay prescriptions forward again, including this session
+    // exact undo: put every affected exercise back as it was before the delete (unless it changed in the meantime, then fall back to the same rules as a new log)
+    Object.keys(_exSnap).forEach(id=>{ const cur=STORE.data.exerciseState[id]; if(cur && (cur.history||[]).length===_postLen[id]) STORE.data.exerciseState[id]=_exSnap[id]; else ENGINE_PROG.applyLogChange('add', null, {id:log.id, date:log.date, status:'completed', exercises:(log.exercises||[]).filter(e=>e.exerciseId===id)}); });
     ENGINE_PR.rebuild();
     LEDGER.reviveSession(_sid); LEDGER.reconcile();
     STORE.save();
@@ -8206,10 +8479,11 @@ function editLog(id){
     const repHi = exLog.repHi ?? Math.max(...repVals);
     const prescribedSets = exLog.prescribedSets ?? (workingLogged.length || 1);
     const sets = exLog.sets.map(s=>({warmup:!!s.warmup, reps:s.reps, load:s.load, rir:s.rir, rirReported:s.rirReported, done:s.reps>0 && s.done!==false, legacyUnverified:(s.done===undefined), assistedReps:clamp(s.assistedReps||0,0,s.reps||0)}));
-    return {exerciseId:exLog.exerciseId, unit, perSide:!!exLog.perSide, repLo, repHi, prescribedSets, sets, notes:exLog.notes||'', skipped:!!exLog.skipped, slotIndex:null};
+    return {...(typeof exLog.targetRir==='number'?{targetRir:exLog.targetRir}:{}), exerciseId:exLog.exerciseId, unit, perSide:!!exLog.perSide, repLo, repHi, prescribedSets, sets, notes:exLog.notes||'', skipped:!!exLog.skipped, slotIndex:null};
   });
   const lastM = MEAS.latestView();
   const draft = {
+    ...(log.programVersionId!=null?{programVersionId:log.programVersionId, weekInBlock:log.weekInBlock}:{}), builtBy:'a2',
     sessionId:log.sessionId||log.id, editingLogId:log.id, date:log.date, dayName:log.dayName, focus:(programForDate(log.date).prog||{}).focus || [], sourceWeekday:log.weekday,
     startedAt:log.startedAt, startClock: log.startClock || fmtClock(new Date(log.startedAt)), tags: log.tags?log.tags.slice():[],
     sessionNotes: log.notes||'', sleepHours: log.sleepHours??null, sleepQuality: log.sleepQuality??null,
@@ -8273,6 +8547,11 @@ function _completeWorkoutImpl(){
   if(!draft) return;
   if(!draft.sessionId) draft.sessionId = uid('ses');
   const editingId = draft.editingLogId || null;
+  if(!editingId && draft.date>=PROGRAM_C_START && programCProblems().length){ toast('Program check failed, so this session was not saved. Your entries are kept.', 'red'); return; }
+  // An edit that keeps the date keeps the stamp it was saved with.
+  const priorLog = editingId ? STORE.data.workoutLogs.find(l=>l.id===editingId) : null;
+  const stamp = (priorLog && priorLog.date===draft.date && priorLog.programVersionId!=null)
+    ? {programVersionId:priorLog.programVersionId, weekInBlock:priorLog.weekInBlock} : programStampFor(draft.date);
   // Retry guard: a draft whose session was already saved (interrupted clear, double tap) never saves or rewards twice.
   if(!editingId && STORE.data.workoutLogs.some(l=>l.sessionId===draft.sessionId)){ clearDraftStorage(); APP.draft=null; APP._ratings=null; return; }
   const playerLevelBefore = PLAYER.levelFromXp(LEDGER.total()).level;
@@ -8290,9 +8569,9 @@ function _completeWorkoutImpl(){
     // A set can be marked done with RIR never explicitly touched (e.g. the person moved on
     // before opening the panel). Default it here, once, at save time — NOT via a live UI
     // timer — so a null RIR never silently becomes 0 (max effort) when averaged below.
-    workingSets.forEach(s=>{ if(s.rir==null) s.rir = EXLIB[de.exerciseId].idealRIR; });
+    workingSets.forEach(s=>{ if(s.rir==null) s.rir = typeof de.targetRir==='number' ? de.targetRir : EXLIB[de.exerciseId].idealRIR; });
     workingSets.forEach(s=>{ totalVolume += s.load*s.reps; if(s.rirReported===true) allRIR.push(s.rir); });   // RPE only from RIR the person reported
-    exLogs.push({exerciseId:de.exerciseId, name:EXLIB[de.exerciseId].name, skipped:!!de.skipped,
+    exLogs.push({...(typeof de.targetRir==='number'?{targetRir:de.targetRir}:{}), exerciseId:de.exerciseId, name:EXLIB[de.exerciseId].name, skipped:!!de.skipped,
       sets: de.sets.filter(isPerformedSet).map(s=>({reps:Number(s.reps), load:Number(s.load)||0, rir:s.rir, ...(s.rirReported===true?{rirReported:true}:s.rirReported===false?{rirReported:false}:{}), warmup:!!s.warmup, ...(s.legacyUnverified?{legacy:true}:{done:true}), assistedReps:clamp(s.assistedReps||0,0,Number(s.reps)||0)})), notes:de.notes||'',
       // snapshot the prescription actually used — so editing this log later reconstructs
       // exactly what was logged, even if the program template changes afterward
@@ -8308,8 +8587,7 @@ function _completeWorkoutImpl(){
   // recomputed afterward — so a report can always say which block a log came from even after
   // the program templates themselves change later. 'legacy' for anything before the 4-week
   // rotation existed; weekInBlock is null for legacy logs, since that era has no block concept.
-  const programVersionId = draft.date>=PROGRAM_B_START ? 'program_b' : 'legacy';
-  const weekInBlock = draft.date>=PROGRAM_B_START ? (Math.floor(daysBetween(PROGRAM_B_WEEK_ANCHOR, draft.date)/7) + 1) : null;
+  const {programVersionId, weekInBlock} = stamp;
   const log = {
     id:editingId||uid('log'), sessionId:draft.sessionId, date:draft.date, weekday: draft.sourceWeekday || WEEKDAYS[parseDate(draft.date).getDay()], dayName:draft.dayName,
     startedAt:draft.startedAt, finishedAt:Date.now(), durationMin, exercises:exLogs, totalVolume,
@@ -8332,8 +8610,9 @@ function _completeWorkoutImpl(){
   const prevLog = existingIdx>=0 ? STORE.data.workoutLogs[existingIdx] : null;
   if(existingIdx>=0) STORE.data.workoutLogs[existingIdx]=log; else STORE.data.workoutLogs.push(log);
 
-  if(prevLog) ENGINE_PROG.recomputeAffected(prevLog); // an edit may have removed an exercise: its progression must be replayed too
-  ENGINE_PROG.recomputeAffected(log);
+  // Phase 2c: history and derived statistics are rebuilt; the SAVED prescription follows the policy in ENGINE_PROG.applyLogChange (a new latest session is recorded on top
+  // of the saved state; an edit of an older session leaves it alone; an edit of the latest session asks before changing it).
+  const _rx = ENGINE_PROG.applyLogChange(prevLog?'edit':'add', prevLog, log);
   // PRs/prevBest are rebuilt from the replayed history, so out-of-order saves and edits are
   // evaluated at the right point in time (the old code judged history[last], i.e. the newest
   // session by date, not the one just saved).
@@ -8377,6 +8656,7 @@ function _completeWorkoutImpl(){
   clearDraftStorage();
   APP.draft = null;
   APP._ratings = null;
+  if(_rx && _rx.proposals && _rx.proposals.length) queueRxProposals(_rx.proposals);
 
   // A genuine milestone (crossing a 25-point Dream Physique threshold) is a bigger deal than
   // an ordinary strong session — heavier haptic, bigger burst, and it takes priority over the
@@ -9118,6 +9398,7 @@ function openExerciseDetail(id){
       <div class="stat-box"><div class="sval">${Math.round(st.prevBest.volume||0)}</div><div class="slabel">Best session vol.</div></div>
       <div class="stat-box"><div class="sval">${st.history.length}</div><div class="slabel">Sessions logged</div></div>
     </div>
+    ${(st.unit!=='bw')?`<button type="button" class="btn ghost" style="margin:6px 0 2px;" onclick="closeModal(); openAdjustWeight('${jsq(id)}')">Adjust working weight (saved ${st.currentLoad} kg)</button>`:''}
     ${def.e1rmEligible ? `
     <div class="section-title"><h3>e1RM Trend</h3></div>
     <canvas class="chart" id="detailChart"></canvas>` : `
@@ -9851,32 +10132,15 @@ const LAUNCH = {
 };
 function launchGapLabels(v){ if(!v||v.verified) return ''; return escapeHtml(ETA_MODEL.labelList(v.unverifiedTargets.concat(v.priorityGaps.map(g=>g.label).filter(l=>!v.unverifiedTargets.includes(l)))).join(', ')); }
 function launchScreenHtml(){
-  const m = LAUNCH.model(), e = m.eta, W = e.realistic, O = e.optimistic, gap = launchGapLabels(e.verification);
-  let hero;
-  if(W && e.lowerBound){
-    // LOWER BOUND: counts only the targets with reliable progress data. ONE prominent "AT LEAST N WEEKS", no optimistic number, one short message; the detail lives in Progress.
-    hero = `<div class="ls-h">Time left to Dream Physique</div><div class="ls-atleast">At least</div><div class="ls-hero"><span class="ls-num ls-num-lg">${W.weeks}</span><span class="ls-unit">weeks</span></div><div class="ls-note">Reliable progress data is missing for some targets.</div>`;
-  } else if(W){
-    const parts = [];
-    if(e.kind==='partial') parts.push(`Partial estimate · ${e.coverage.includedItems} of ${e.coverage.confirmedItems} targets measured`);
-    if(gap) parts.push(`Finish line not verified: ${gap}`);
-    hero = `<div class="ls-h">Time left to Dream Physique</div><div class="ls-hero"><span class="ls-num ls-num-lg">${W.weeks}</span><span class="ls-unit">weeks</span></div>${O?`<div class="ls-opt">Optimistic: ${O.weeks} weeks</div>`:''}${parts.length?`<div class="ls-note">${parts.join('<br>')}</div>`:''}`;
-  } else {
-    let msg, sub = '';
-    if(e.status==='reached') msg = 'Finish line verified';
-    else if(e.status==='at_finish_unverified'){ msg = '90% reached among measurable targets'; sub = `Finish line not verified: ${gap}`; }
-    else if(e.status==='no_pace'){ const g = e.blockerGroups||{}; msg = (g.flat&&g.flat.length)||(g.moving_away&&g.moving_away.length)||(g.inconsistent&&g.inconsistent.length) ? 'No estimate yet · Measurements not moving' : 'No estimate yet · More readings needed'; }
-    else if(e.status==='no_targets') msg = 'No targets set';
-    else msg = 'More measurements needed';
-    hero = `<div class="ls-h">Time left to Dream Physique</div><div class="ls-msg">${msg}</div>${sub?`<div class="ls-note">${sub}</div>`:''}`;
-  }
+  const m = LAUNCH.model();
+  const hero = `<div class="ls-h">Dream Physique ETA</div><div class="ls-msg">No reliable date yet</div><div class="ls-note">A date needs recent protocol measurements of chest, shoulders and waist and enough gym training.</div>`;
   const fig = (view,label) => `<div class="ls-fig"><div class="ls-figh">${label}</div>${muscleMapSvg(view, m.muscles, 'left')}</div>`;
   const sw = MUSCLE_TARGET_BANDS.map(b=>`<i style="background:${b.fill};"></i>`).join('');
   return `<div class="ls-scroll"><h1 class="ls-title" id="launchTitle">Dream Physique</h1>${hero}
       <div class="ls-h" style="margin-top:20px;">Your physique · % left</div>
       <div class="ls-maps">${fig('front','Front')}${fig('back','Back')}</div>
       <div class="ls-legend"><span>More left</span><span class="ls-sw">${sw}</span><span>Less left</span></div>
-      <div class="ls-cap">Muscles on one tape measurement share one number. ~ preliminary · — no target · N/A not enough data</div></div>
+      <div class="ls-cap">Muscles on one tape measurement share one number. ~ preliminary · — no target · N/A not enough data<br>Tape progress toward your targets, not a date estimate or a lat measurement.</div></div>
     <div class="ls-bar"><button class="btn primary ls-enter" id="launchEnter" onclick="enterApex()">Enter APEX</button><button class="ls-off" onclick="turnOffLaunchScreen()">Don't show this screen on open</button></div>`;
 }
 function showLaunchScreen(){
@@ -9988,12 +10252,14 @@ function tryUnlock(){
       attachContributions(EXLIB[c.id]);
       attachE1rmEligibility(EXLIB[c.id]);
       if(!MUSCLE_LABELS[EXLIB[c.id].primary]) MUSCLE_LABELS[EXLIB[c.id].primary]=EXLIB[c.id].primary;
+      const hadState = !!STORE.data.exerciseState[c.id];
       if(!STORE.data.exerciseState[c.id]) STORE.data.exerciseState[c.id]={
         currentLoad:0, repLo:c.compound?6:10, repHi:c.compound?10:15, history:[],
         prevBest:{load:0,e1rm:0,volume:0,reps:0}, consecutiveStall:0, consecutiveDecline:0,
         lastAction:null, nextTargets:null, unit:'kg'
       };
-      if(typeof ENGINE_PROG!=='undefined' && (STORE.data.workoutLogs||[]).some(l=>l.exercises?.some(e=>e.exerciseId===c.id))){
+      // Phase 2: replay only when the state had to be created here (it did not exist); never re-derive a saved prescription on every load.
+      if(!hadState && typeof ENGINE_PROG!=='undefined' && (STORE.data.workoutLogs||[]).some(l=>l.exercises?.some(e=>e.exerciseId===c.id))){
         try{ ENGINE_PROG.recompute(c.id); }catch(e){ console.warn('Custom exercise replay failed', c.id, e); }
       }
     });
@@ -10057,9 +10323,25 @@ function tryUnlock(){
     if(!APP.draft) return;
     const de=APP.draft.exercises[idx];
     if(!de) return;
-    APP.draft.exercises.splice(idx,1);
-    saveDraft(); UI.workout(); toast(`${EXLIB[de.exerciseId]?.name||'Exercise'} removed from this session`,'red');
+    if(!draftExerciseHasEntries(de)){ doRemoveExercise(APP.draft, de); return; }
+    const draft=APP.draft, name=EXLIB[de.exerciseId]?.name||'Exercise';
+    openModal(`<h3>Remove ${escapeHtml(name)}?</h3><p class="subtle mt-6">This exercise has entries in today's unsaved workout. Saved history is not affected.</p>
+      <div style="display:flex;gap:10px;margin-top:14px;"><button class="btn ghost" id="rmCancel" onclick="closeModal()">Cancel</button><button class="btn primary" id="rmConfirm">Remove</button></div>`);
+    document.getElementById('rmConfirm').onclick=()=>{ closeModal(); doRemoveExercise(draft, de); };
   };
+  function doRemoveExercise(draft, de){
+    const at=draft.exercises.indexOf(de);
+    if(APP.draft!==draft || at<0) return;
+    draft.exercises.splice(at,1);
+    saveDraft(); UI.workout();
+    let used=false;
+    toastAction(`${EXLIB[de.exerciseId]?.name||'Exercise'} removed from this session`,'red','Undo',()=>{
+      if(used) return; used=true;
+      if(APP.draft!==draft){ toast('That workout is no longer open, so the removal cannot be undone.','red'); return; }
+      draft.exercises.splice(Math.min(at,draft.exercises.length),0,de);
+      saveDraft(); UI.workout();
+    },8000);
+  }
 
   // ---------- Workout score ----------
   // computeWorkoutScore now lives once, near the top of the file (with workoutScoreInputs/
@@ -10168,6 +10450,7 @@ function tryUnlock(){
     const def=EXLIB[exId]||{};
     const st=STORE.data.exerciseState[exId]||{};
     if(st.unit==='bw') return 0;
+    if(STEP_REQUIRED.includes(exId)) return Number(st.stepKg)||0;
     if(typeof def.increment==='number') return def.increment;
     const eq=(def.equipment||'').toLowerCase();
     if(eq.includes('cable')||eq.includes('machine')) return def.compound?2.5:1.25;
@@ -10396,7 +10679,10 @@ function tryUnlock(){
       if(STORE.data){
         if(STORE.data.profile.trainingAgeYears===undefined) STORE.data.profile.trainingAgeYears=null;
         ensureVariationMetadata();
-        Object.keys(EXLIB).forEach(id=>{ if(STORE.data.exerciseState?.[id]) oldProg.recompute(id); });
+        // Phase 2: this used to replay EVERY exercise from its logs on EVERY launch, which re-derives saved prescriptions under whatever rule is live.
+        // Saved working prescriptions are now preserved across upgrades and launches. Only an exercise that has logs but NO history yet (e.g. state missing
+        // after an import) is rebuilt; replay otherwise happens only when a log is edited or deleted.
+        { const done=(STORE.data.workoutLogs||[]).filter(l=>l.status==='completed'); Object.keys(EXLIB).forEach(id=>{ const st=STORE.data.exerciseState?.[id]; if(st && !(st.history&&st.history.length) && done.some(l=>(l.exercises||[]).some(e=>e.exerciseId===id))) oldProg.recompute(id); }); }
         STORE.data.meta.progressionReconciledV2=true;
         STORE.save();
       }
@@ -10517,7 +10803,7 @@ PROG_TABS.splice(0,PROG_TABS.length,
       rirs=clean.map(reportedRir).filter(v=>v!==null), minRir=rirs.length?Math.min(...rirs):null,   // REPORTED RIR only
       finalRir=clean.length?reportedRir(clean[clean.length-1]):null, weak=reps.length?Math.min(...reps):0,
       allMin=reps.every(r=>r>=targetLo),
-      c=confidenceForExercise(exId), recent=h.filter(x=>!(SCORING.pivotWeek.suppressProgressionPrompts&&isPivotWeek(x.date))).slice(-4),
+      c=confidenceForExercise(exId), recent=h.filter(x=>!(SCORING.pivotWeek.suppressProgressionPrompts&&isRecoveryWeek(x.date))).slice(-4),
       recentWeak=recent.map(x=>{const q=(x.sets||[]).filter(s=>n(s.reps)>0).map(indep);return q.length?Math.min(...q):null}).filter(v=>v!=null),
       declining=recentWeak.length>=3&&recentWeak.slice(-3).every((v,i,a)=>i===0||v<a[i-1]),
       effortHigh=rirs.length>0&&minRir<=0,
@@ -10549,7 +10835,7 @@ PROG_TABS.splice(0,PROG_TABS.length,
     const refLoad = n(st.currentLoad)>0 ? n(st.currentLoad) : (n(last.topLoad)>0 ? n(last.topLoad) : sessLoad);
     const jumpPct = (refLoad>0 && st.unit!=='bw') ? (inc/refLoad)*100 : 0;
     const bigJump = jumpPct > SCORING.progression.jumpThresholdPct;
-    const repThresholdForIncrease = targetHi + (bigJump ? SCORING.progression.repMargin : 0);
+    const repThresholdForIncrease = targetHi;   // Phase 2: a prescribed range is never exceeded to earn an increase (the old +repMargin made 72% of exercises unreachable)
 
     const allTop = sets.length===clean.length && reps.every(r=>r>=repThresholdForIncrease) && loadMetSlotWise;
 
@@ -10558,13 +10844,32 @@ PROG_TABS.splice(0,PROG_TABS.length,
     // this point in the call chain — applyV4Progression (our caller) hasn't overwritten it
     // for `last` yet. Only covers exactly SCORING.progression.graceAfterJumpSessions (1)
     // session — extending this further would need a counter, not just a lookback.
-    const justJumped = st.lastAction?.action==='increase_load';
+    const justJumped = st.lastAction?.action==='increase_load' || (st.graceLeft||0)>0;
+
+    // Phase 2: an increase needs TWO consecutive qualifying exposures to this exercise (one exposure per calendar date; pivot-week sessions are
+    // neutral - skipped, they neither count nor break the chain). Both must be complete, at the top of that session's range, with no assisted reps,
+    // no set under its prescribed load, and no reported RIR of 0. Unreported / legacy RIR is unknown and neither qualifies nor disqualifies.
+    // The two sessions must be at the same or a higher load, and the earlier one must come after the last increase (both at the new load).
+    const exposures = (()=>{ const by=new Map(); h.forEach(x=>by.set(x.date,x)); return [...by.values()].sort((a,b)=>a.date.localeCompare(b.date)).filter(x=>!(SCORING.pivotWeek.suppressProgressionPrompts&&isRecoveryWeek(x.date)) && !(STEP_REQUIRED.includes(exId) && (st.stepSkip||[]).includes(x.date))); })();
+    const qualifies = x=>{
+      const xs=(x.sets||[]).filter(s=>n(s.reps)>0); if(!xs.length) return false;
+      if(xs.length<Math.max(1,n(st.prescribedSets)||xs.length)) return false;
+      if(xs.some(s=>(s.assistedReps||0)>0)) return false;
+      const hi=n(x.repHi)||n(st.repHi)||n(def.repHi)||12; if(!xs.every(s=>indep(s)>=hi)) return false;
+      const rr=xs.map(reportedRir).filter(v=>v!==null); if(rr.length && Math.min(...rr)<1) return false;
+      if(Array.isArray(x.reqSlots) && x.reqSlots.length===xs.length){ if(!xs.every((s,i)=>n(s.load)>=n(x.reqSlots[i]))) return false; }
+      else if(n(x.reqLoad)>0){ if(!xs.every(s=>n(s.load)>=n(x.reqLoad))) return false; }
+      else { const top=Math.max(...xs.map(s=>n(s.load)||0)); if(!xs.every(s=>(n(s.load)||0)>=top)) return false; }   // legacy entry without a stored requirement: no lighter back-off sets
+      return true; };
+    const L=exposures[exposures.length-1], Pv=exposures.length>1?exposures[exposures.length-2]:null;
+    const lastQ=!!L&&qualifies(L), prevQ=!!Pv&&qualifies(Pv);
+    const chainOk = lastQ && prevQ && !(st.progressionDates||[]).some(d=>d>=Pv.date) && (ENGINE_PROG._replaying || !st.chainResetDate || Pv.date>=st.chainResetDate);   // a manual weight adjustment restarts the chain: both sessions must be at the new weight   // a load drop between the two exposures needs no separate check: the prescription ratchets up to the load lifted, so a lighter session fails qualifies() against its own requirement (mutant MUT-28 proved the extra clause equivalent)
 
     // RIR provenance rule: reported RIR (rirReported===true) can VETO an increase - a compound set the person says they finished with
     // fewer than 1 rep in reserve is too close to failure to add load. It can never APPROVE one, and its absence neither approves nor
     // blocks: untouched defaults and legacy values are not evidence, so reps and load decide and the explanation says RIR was not reported.
     // (RIR is therefore optional - it only ever adds caution or confidence when the person chose to report it.)
-    const rirBlocksIncrease = rirs.length>0 && minRir<(def.compound?1:0);
+    const rirBlocksIncrease = rirs.length>0 && minRir<1;   // Phase 2: a reported RIR of 0 blocks an increase for EVERY exercise (was compounds only)
     const rirNote = rirs.length===0
       ? 'RIR was not reported, so this rests on reps and load only.'
       : (rirs.length<clean.length
@@ -10575,11 +10880,18 @@ PROG_TABS.splice(0,PROG_TABS.length,
     if(sets.length<Math.max(1,n(st.prescribedSets)||sets.length)){action='insufficient_data';reason='Not enough working sets were recorded to judge progression.';}
     else if(declining&&effortHigh){action='recovery_limited';reason='Performance has declined across recent comparable sessions while effort remained very high. Recover before adding load.';confidence=Math.min(confidence,80);}
     else if(assisted.length){action='assistance_limited';reason='Assisted reps were used. Independent performance has not earned a load increase.';confidence=Math.min(confidence,78);}
+    else if(allTop&&!rirBlocksIncrease&&STEP_REQUIRED.includes(exId)&&!(Number(st.stepKg)>0)){action='hold';reason='Set your equipment weight step (Adjust working weight) to allow increases. Nothing is increased until then.';}
+    else if(allTop&&!rirBlocksIncrease&&!chainOk){
+      action='hold';
+      reason = (!Pv||!prevQ)
+        ? `All ${sets.length} sets reached ${targetHi} clean reps. One session is not enough to add load: repeat this weight, and if the next session also reaches ${targetHi} on every set the load goes up. ${rirNote}`
+        : `All ${sets.length} sets reached ${targetHi} clean reps again, but the load changed or an increase was only just made. Repeat this weight once more at the same load to confirm. ${rirNote}`;
+    }
     else if(allTop&&!rirBlocksIncrease){
       action='increase_load';
       reason = bigJump
-        ? `All ${sets.length} sets reached ${repThresholdForIncrease} clean reps — ${SCORING.progression.repMargin} above the usual target, since the next jump here is a larger ${round1(jumpPct)}% increase. ${rirNote} Smallest practical load increase is ${inc} kg.`
-        : `All ${sets.length} sets reached ${targetHi} clean reps. ${rirNote} Smallest practical load increase is ${inc} kg.`;
+        ? `Two sessions in a row reached ${targetHi} clean reps on all ${sets.length} sets. The next step is a larger ${round1(jumpPct)}% jump, so expect fewer reps at first. ${rirNote} Smallest practical load increase is ${inc} kg.`
+        : `Two sessions in a row reached ${targetHi} clean reps on all ${sets.length} sets. ${rirNote} Smallest practical load increase is ${inc} kg.`;
       // Bodyweight (or any exercise whose increment is 0): the criteria were met, but there is no load
       // to add. Report it as its own state — NOT a load increase — so it earns no load-increase credit
       // and does not trigger the post-jump grace. Progression is: more clean independent reps, external
@@ -10628,8 +10940,8 @@ PROG_TABS.splice(0,PROG_TABS.length,
     // Pivot (recovery) week: policy enforced HERE, so live saves, edits and history replay agree.
     // No load increase, no prescription rewrite, st.lastAction untouched (=> no progression credit).
     // Genuine PRs are unaffected (ENGINE_PR.rebuild runs independently of this).
-    if(SCORING.pivotWeek.suppressProgressionPrompts && isPivotWeek(last.date)){
-      if(!n(st.currentLoad) && st.unit!=='bw' && last.topLoad!=null) st.currentLoad=n(last.topLoad)||0;
+    if(SCORING.pivotWeek.suppressProgressionPrompts && isRecoveryWeek(last.date)){
+      if(last.date<PROGRAM_C_START && !n(st.currentLoad) && st.unit!=='bw' && last.topLoad!=null) st.currentLoad=n(last.topLoad)||0;
       return;
     }
     if(dec.action==='bw_progress_ready'){
@@ -10649,11 +10961,20 @@ PROG_TABS.splice(0,PROG_TABS.length,
 
     if(dec.action==='increase_load'){
       st.progressionDates = st.progressionDates||[]; if(!st.progressionDates.includes(last.date)) st.progressionDates.push(last.date);
-      if(st.unit!=='bw') load=round1(load+inc);
+      const prevLoadForReentry = Math.min(...(last.sets||[]).filter(s=>n(s.reps)>0).map(s=>n(s.load)||0).filter(v=>v>0));
+      if(st.unit!=='bw') load=Math.round((load+inc)*100)/100;   // Phase 2: two decimals, so a 1.25 step gives 6.25 not 6.3 (round1 drifted real plate increments)
       st.currentLoad=load;
+      st.graceLeft = dec.bigJump ? 2 : 0;   // Phase 2: after a large jump, fewer reps for the first TWO sessions is expected, not a decline
       st.lastAction={action:dec.action,message:dec.reason,date:last.date,weakestSet:dec.weak,allCleanTop:dec.allTop,minRIR:dec.minRir,finalRIR:dec.finalRir,rirReportedSets:dec.rirReportedSets,rirEvidence:dec.rirEvidence,confidence:dec.confidence};
       const nSets = cleanRepsInOrder.length;
-      if(nSets<=1){ st.nextTargets=[{load, reps:targetHi}]; return; }
+      // Re-entry target: after an ordinary step ask for the top of the range again; after a big jump predict the reps the heavier load allows (Epley) so the
+      // prescription never asks for something the lifter physically cannot do, and never asks for more than the top of the range.
+      let reentry = targetHi;
+      if(dec.bigJump && st.unit!=='bw' && Number.isFinite(prevLoadForReentry) && prevLoadForReentry>0 && load>0){
+        const wr = Math.min(...cleanRepsInOrder.filter(v=>v>0)); const e1 = prevLoadForReentry*(1+wr/30);
+        reentry = clamp(Math.floor((e1/load-1)*30), 1, targetHi);
+      }
+      if(nSets<=1){ st.nextTargets=[{load, reps:reentry}]; return; }
 
       if(SCORING.progression.mode==='top_set_backoff'){
         // Opt-in only (D2/item 7) — NOT the default. Verified against the worked example: 3
@@ -10671,8 +10992,8 @@ PROG_TABS.splice(0,PROG_TABS.length,
         st.nextTargets = targets;
       } else {
         // Uniform (D2 default): every working set gets the SAME new load and the SAME
-        // top-of-range target — no structure the user didn't explicitly ask for.
-        st.nextTargets = new Array(nSets).fill(null).map(()=>({load, reps:targetHi}));
+        // target (top of the range after an ordinary step, the predicted re-entry reps after a big jump).
+        st.nextTargets = new Array(nSets).fill(null).map(()=>({load, reps:reentry}));
       }
       return;
     }
@@ -10714,12 +11035,17 @@ PROG_TABS.splice(0,PROG_TABS.length,
     if(!working.length)return;
     const clean=working.map(s=>({reps:n(s.reps)||0,load:n(s.load)||0,rir:n(s.rir),...(s.rirReported===undefined?{}:{rirReported:s.rirReported===true}),assistedReps:Math.max(0,Math.min(n(s.reps)||0,n(s.assistedReps)||0)),assistanceLevel:s.assistanceLevel||null,techniqueQuality:s.techniqueQuality||null}));   // rirReported is carried through so history never loses RIR provenance (legacy sets without the flag stay without it)
     const best=bestE1RMFromHistory([{date,sets:clean}]);
+    // Phase 2: remember what this exposure was PRESCRIBED (slot-wise when the set count matches, else the single prescribed load) so the two-exposure rule can
+    // judge earlier sessions against what they were actually asked to lift, not against today's prescription.
+    const reqSlots = (Array.isArray(st.nextTargets) && st.nextTargets.length===working.length) ? st.nextTargets.map(t=>n(t&&t.load)||0) : null;
+    const reqLoad = n(st.currentLoad)||0;
     const summary={date,sets:clean,volume:sessionVolume(working),e1rm:best?.e1rm||0,topLoad:Math.max(...working.map(s=>n(s.load)||0)),avgRIR:avgN(clean.filter(s=>s.rirReported===true).map(s=>n(s.rir)).filter(v=>v!=null)),bestSet:best||null};   // avgRIR = reported sets only (null when nothing was reported)
     // Rep range the session was actually prescribed under (block-specific). Fallback for legacy logs
     // without a snapshot: omitted here, and progressionDecision then uses st.repLo/repHi, then EXLIB.
     if(rx&&Number.isFinite(+rx.repLo)&&Number.isFinite(+rx.repHi)&&+rx.repLo>0&&+rx.repHi>=+rx.repLo){summary.repLo=+rx.repLo;summary.repHi=+rx.repHi;}
+    if(reqSlots) summary.reqSlots=reqSlots; if(reqLoad>0) summary.reqLoad=reqLoad;
     st.history=Array.isArray(st.history)?st.history:[]; st.history.push(summary); if(st.history.length>120)st.history.shift();
-    const _pv = d=>SCORING.pivotWeek.suppressProgressionPrompts && isPivotWeek(d);
+    const _pv = d=>SCORING.pivotWeek.suppressProgressionPrompts && isRecoveryWeek(d);
     const isPivotSession = _pv(date);
     const _prior = st.history.slice(0,-1).filter(h=>!_pv(h.date)); // deliberately easy sessions are not a baseline
     const prev=_prior.length?_prior[_prior.length-1]:null;
@@ -10728,7 +11054,7 @@ PROG_TABS.splice(0,PROG_TABS.length,
     // so this correctly asks "was the session I'm logging right now the first one at a load
     // that had just been increased?" If so, a lower e1RM than last time is the expected cost
     // of the heavier weight, not a stall or a decline — neither counter moves this session.
-    const justJumped = st.lastAction?.action==='increase_load';
+    const justJumped = st.lastAction?.action==='increase_load' || (st.graceLeft||0)>0;
     if(prev && !isPivotSession){
       const delta=summary.e1rm-(prev.e1rm||0);
       if(justJumped){ /* grace: counters untouched this session */ }
@@ -10737,12 +11063,14 @@ PROG_TABS.splice(0,PROG_TABS.length,
       else {st.consecutiveStall=(st.consecutiveStall||0)+1;st.consecutiveDecline=0;}
     }
     applyV4Progression(exId);
+    // grace sessions after a big jump are consumed by sessions that are not themselves the increase and not pivot-week
+    if(!isPivotSession && (st.graceLeft||0)>0 && !(st.lastAction&&st.lastAction.action==='increase_load'&&st.lastAction.date===date)) st.graceLeft--;
   };
 
   /* Actual demonstrated load is authoritative; programmed load is only a prescription. */
   ENGINE_PROG.recompute=function(exId){
     const def=EXLIB[exId],st=STORE.data.exerciseState?.[exId]; if(!def||!st)return;
-    st.currentLoad=0; st.history=[]; st.consecutiveStall=0; st.consecutiveDecline=0; st.lastAction=null; st.nextTargets=null; st.progressionDates=[];
+    st.currentLoad=0; st.history=[]; st.consecutiveStall=0; st.consecutiveDecline=0; st.lastAction=null; st.nextTargets=null; st.progressionDates=[]; st.graceLeft=0;
     completedLogs().slice().sort((a,b)=>a.date===b.date?(a.finishedAt||0)-(b.finishedAt||0):a.date.localeCompare(b.date)).forEach(l=>{
       const e=l.exercises?.find(x=>x.exerciseId===exId); if(e)ENGINE_PROG._recordSessionCore(exId,e.sets||[],l.date,{repLo:e.repLo,repHi:e.repHi});
     });
@@ -10869,7 +11197,7 @@ window.generateBiweeklyReport = function(){
     // Phase 6.2: which program block this session belonged to, from the log's own immutable
     // programVersionId/weekInBlock — not recomputed from today's templates, so this stays
     // accurate even if the program changes after the fact.
-    const blockTag = log ? (log.weekInBlock!=null ? ` | Block=week ${log.weekInBlock} (${weekTemplateFor(log.weekInBlock)})` : log.programVersionId==='legacy' ? ' | Block=legacy program' : '') : '';
+    const blockTag = log ? (log.weekInBlock!=null ? ` | Block=week ${log.weekInBlock} (${programWeekLabel(log)})` : log.programVersionId==='legacy' ? ' | Block=legacy program' : '') : '';
     schedLines.push(`${d}: Planned=${dayProg?(dayProg.rest?'Rest':dayProg.name):'—'} | Actual=${log?(log.dayName||dayProg?.name||'Session'):(status==='Rest'?'Rest':'Not completed')} | Status=${status}${exDone.length?` | Exercises completed=${exDone.join(', ')}`:''}${exSkipped.length?` | Exercises skipped=${exSkipped.join(', ')}`:''}${blockTag}`);
   }
   const adherencePct = scheduledCount ? Math.round((completedCount+partialCount*0.5)/scheduledCount*100) : null;
@@ -11024,23 +11352,30 @@ Next action: ${progressionDecision(id).action}`);
   // H. FAILURE & RIR ANALYSIS
   // ============================================================
   const machineCompoundIds = new Set(Object.keys(EXLIB).filter(id=>EXLIB[id].compound && /machine|cable|press\b/i.test((EX_META&&EX_META[id]?.equipment)||'')));
+  // Reported RIR minus the RIR that session planned (program_c stores it); older sessions use the library value.
+  const rirGaps = (id,h)=>h.flatMap(x=>{
+    const log = STORE.data.workoutLogs.find(l=>l.date===x.date && (!x.sessionId || l.sessionId===x.sessionId) && l.exercises.some(e=>e.exerciseId===id));
+    const planned = log?.exercises.find(e=>e.exerciseId===id)?.targetRir;
+    const target = typeof planned==='number' ? planned : (EXLIB[id].idealRIR||1);
+    return (x.sets||[]).map(reportedRir).filter(v=>v!==null).map(v=>v-target);
+  });
   const tooCloseToFailure = Object.keys(EXLIB).filter(id=>{
     const h = STORE.data.exerciseState[id]?.history.filter(x=>x.date>=cutoff)||[];
     if(!h.length) return false;
-    const rirs = h.flatMap(x=>(x.sets||[]).map(reportedRir)).filter(v=>v!==null);
-    return rirs.length && avg(rirs) < (EXLIB[id].idealRIR||1)-1;
+    const gaps = rirGaps(id,h);
+    return gaps.length && avg(gaps) < -1;
   }).map(id=>EXLIB[id].name);
   const tooFarFromFailure = Object.keys(EXLIB).filter(id=>{
     const h = STORE.data.exerciseState[id]?.history.filter(x=>x.date>=cutoff)||[];
     if(!h.length) return false;
-    const rirs = h.flatMap(x=>(x.sets||[]).map(reportedRir)).filter(v=>v!==null);
-    return rirs.length && avg(rirs) > (EXLIB[id].idealRIR||1)+1.5;
+    const gaps = rirGaps(id,h);
+    return gaps.length && avg(gaps) > 1.5;
   }).map(id=>EXLIB[id].name);
 
   // ============================================================
   // I. BI-WEEKLY ROTATION ANALYSIS (Baseline Week vs Progression Week)
   // ============================================================
-  const weekLabelForDate = d => d>=PROGRAM_B_START ? weekTemplateFor(Math.floor(daysBetween(PROGRAM_B_WEEK_ANCHOR,d)/7)+1) : 'Legacy';
+  const weekLabelForDate = d => d>=PROGRAM_C_START ? programWeekLabel({programVersionId:'program_c',date:d}) : d>=PROGRAM_B_START ? weekTemplateFor(Math.floor(daysBetween(PROGRAM_B_WEEK_ANCHOR,d)/7)+1) : 'Legacy';
   const aLogs = logs.filter(l=>weekLabelForDate(l.date)==='BASELINE'), bLogs = logs.filter(l=>weekLabelForDate(l.date)==='PROGRESSION');
   let rotationLines = [];
   if(aLogs.length && bLogs.length){
@@ -11275,7 +11610,7 @@ Next action: ${progressionDecision(id).action}`);
       const hint = on ? '' : achievementProgressHint(a);
       return `<div class="ach ${on?'':'locked'}"><div class="aicon">${a.icon}</div><div class="alabel">${esc(a.label)}${hint?`<div class="tiny" style="margin-top:2px;">${esc(hint)}</div>`:''}</div></div>`;
     }).join('')}</div>`;
-    return `<div class="card glass"><div class="eyebrow">AI Coach Dashboard</div><h2 class="mt-4">Your training picture</h2><p class="tiny mt-6">Performance, recovery and physique evidence are shown separately. Scores are heuristics and include confidence where evidence is limited.</p></div>${dreamPhysiqueBarHtml(dream)}<div class="section-title"><h3>Priority muscles: weekly sets vs minimum</h3></div><div class="card"><canvas id="radarChart" style="width:100%;height:220px;"></canvas><p class="tiny" style="margin-top:6px;">Each point is the 28-day average weekly sets as a % of that muscle's minimum effective volume (100% = at the minimum). Centre = no completed training. This is volume only, not a development score.</p></div><div class="section-title"><h3>Muscle evidence</h3><a style="font-size:13px; color:var(--charge); cursor:pointer;" onclick="APP.progressTab='muscles'; UI.progress();">Open map →</a></div>${muscleRankListHtml(null,5)}${achGrid}${window.weeklyCoachHtml()}`;
+    return `${dreamTimelineHtml()}<div class="card glass"><div class="eyebrow">AI Coach Dashboard</div><h2 class="mt-4">Your training picture</h2><p class="tiny mt-6">Performance, recovery and physique evidence are shown separately. Scores are heuristics and include confidence where evidence is limited.</p></div>${dreamPhysiqueBarHtml(dream)}<div class="section-title"><h3>Priority muscles: weekly sets vs minimum</h3></div><div class="card"><canvas id="radarChart" style="width:100%;height:220px;"></canvas><p class="tiny" style="margin-top:6px;">Each point is the 28-day average weekly sets as a % of that muscle's minimum effective volume (100% = at the minimum). Centre = no completed training. This is volume only, not a development score.</p></div><div class="section-title"><h3>Muscle evidence</h3><a style="font-size:13px; color:var(--charge); cursor:pointer;" onclick="APP.progressTab='muscles'; UI.progress();">Open map →</a></div>${muscleRankListHtml(null,5)}${achGrid}${window.weeklyCoachHtml()}`;
   };
   // Fix (was flagged in Phase 2, didn't land until now): this was gated behind
   // if(typeof UI!=='undefined'&&UI.progress) — UI is a true global declared long before this
@@ -11289,6 +11624,113 @@ Next action: ${progressionDecision(id).action}`);
     const map={player:window.playerTabHtml,overview:window.progOverviewHtml,muscles:musclesTabHtml,exercises:window.exerciseDatabaseHtml,measurements:progMeasurementsHtml,charts:progChartsHtml,weekly:window.weeklyCoachHtml,recovery:progRecoveryHtml};
     $('#progressBody').innerHTML=(map[APP.progressTab]||map.overview)();
     if(APP.progressTab==='charts')mountProgressCharts(); if(APP.progressTab==='overview'){ mountOverviewRadar(); try{ mountCountersAndBars(document.getElementById('screen-progress')); }catch(e){} } // c7: the Dream Physique score/bars were only animated on Home, so Overview showed 0 beside a filled bar
+  };
+
+  /* ---------- Phase 2c: what a log change may do to a SAVED prescription ----------
+     Adding, editing or deleting a log always rebuilds that exercise's HISTORY and derived statistics from the logs. A saved working prescription (load, next-set targets,
+     status, counters) is touched only like this:
+       - a NEW session that is the latest for its exercise is recorded on top of the saved state (the new rule applies going forward; the past is not re-derived);
+       - a back-dated new session, or an edit/delete of an OLDER session: the saved prescription is preserved untouched;
+       - an edit/delete of the LATEST session: the app works out what the history would now prescribe and, if that differs from the saved prescription, keeps the saved one and
+         asks first (old versus proposed). A saved working weight is never changed or lowered silently. */
+  const PRESC_FIELDS=['currentLoad','nextTargets','lastAction','consecutiveStall','consecutiveDecline','progressionDates','graceLeft'];
+  const cloneVal=v=>v===undefined?undefined:JSON.parse(JSON.stringify(v));
+  ENGINE_PROG.applyLogChange=function(kind, oldLog, newLog){
+    const ids=new Set([...(oldLog?.exercises||[]),...(newLog?.exercises||[])].map(e=>e.exerciseId));
+    const exclude=new Set([oldLog&&oldLog.id,newLog&&newLog.id].filter(Boolean));
+    const others=(STORE.data.workoutLogs||[]).filter(l=>l.status==='completed'&&!exclude.has(l.id));
+    const proposals=[];
+    ids.forEach(id=>{
+      const st=STORE.data.exerciseState?.[id]; if(!st||!EXLIB[id]) return;
+      const inNew=!!(newLog&&(newLog.exercises||[]).some(e=>e.exerciseId===id)), inOld=!!(oldLog&&(oldLog.exercises||[]).some(e=>e.exerciseId===id));
+      const refDate=(inNew?newLog:oldLog).date;
+      const isLatest=!others.some(l=>l.date>refDate&&(l.exercises||[]).some(e=>e.exerciseId===id));
+      const saved={}; PRESC_FIELDS.forEach(k=>{ saved[k]=cloneVal(st[k]); });
+      const hadHistory=!!(st.history&&st.history.length);
+      if(kind==='add'&&inNew&&isLatest&&hadHistory){ const e=newLog.exercises.find(x=>x.exerciseId===id); ENGINE_PROG._recordSessionCore(id,e.sets||[],newLog.date,{repLo:e.repLo,repHi:e.repHi}); return; }
+      ENGINE_PROG.recompute(id);                      // rebuild history (and a derived prescription) from the logs
+      if(!hadHistory) return;                         // nothing was saved yet: the derived prescription is the first one
+      const derived={}; PRESC_FIELDS.forEach(k=>{ derived[k]=cloneVal(st[k]); });
+      const actionOf=x=>(x.lastAction&&x.lastAction.action)||null;
+      const same=derived.currentLoad===saved.currentLoad&&JSON.stringify(derived.nextTargets)===JSON.stringify(saved.nextTargets)&&actionOf(derived)===actionOf(saved);
+      PRESC_FIELDS.forEach(k=>{ if(saved[k]===undefined) delete st[k]; else st[k]=cloneVal(saved[k]); });   // the saved prescription stays
+      if(kind!=='add'&&isLatest&&!same) proposals.push({exId:id,name:EXLIB[id].name,saved,proposed:derived,reason:derived.lastAction?derived.lastAction.message:''});
+    });
+    return {proposals};
+  };
+  const rxText=p=>{ const t=Array.isArray(p.nextTargets)&&p.nextTargets.length?p.nextTargets:null; const tg=t?`${t.length} x ${t.map(x=>x.reps).join('/')} @ ${t.map(x=>x.load).filter((v,i,a)=>a.indexOf(v)===i).join('/')} kg`:`load ${p.currentLoad} kg`; const a=(p.lastAction&&p.lastAction.action)||'no status'; return `${tg} (${String(a).replace(/_/g,' ')})`; };
+  window.showPrescriptionProposal=function(list){
+    APP._rxProposals=list;
+    const rows=list.map((p,i)=>`<label class="rx-row" style="display:block;border:1px solid var(--border,#ddd);border-radius:12px;padding:12px;margin:10px 0;"><input type="checkbox" class="rx-apply" data-i="${i}" style="margin-right:8px;"><b>${escapeHtml(p.name)}</b><div class="muted" style="margin-top:6px;">Saved now: <b>${escapeHtml(rxText(p.saved))}</b></div><div class="muted">Proposed: <b>${escapeHtml(rxText(p.proposed))}</b></div><div class="muted" style="margin-top:6px;font-size:.85em;">${escapeHtml(String(p.reason||'').slice(0,220))}</div></label>`).join('');
+    openModal(`<h2>Review prescription changes</h2><p class="muted">You changed or deleted the latest session of ${list.length===1?'this exercise':'these exercises'}. Re-calculating from your history would give a different prescription. <b>Nothing has been changed yet</b> and your saved weights stay as they are unless you tick an exercise and apply.</p>${rows}<div style="display:flex;gap:10px;margin-top:12px;"><button class="btn ghost" onclick="keepSavedPrescriptions()">Keep saved</button><button class="btn primary" onclick="applyProposedPrescriptions()">Apply ticked</button></div>`,{locked:true});
+  };
+  window.keepSavedPrescriptions=function(){ APP._rxProposals=null; closeModal(); toast('Saved prescriptions kept','green'); };
+  window.applyProposedPrescriptions=function(){
+    const list=APP._rxProposals||[]; const ticks=[...document.querySelectorAll('#modalSheet .rx-apply')].filter(c=>c.checked).map(c=>+c.dataset.i); let n=0;
+    ticks.forEach(i=>{ const p=list[i]; const st=p&&STORE.data.exerciseState[p.exId]; if(!st) return; PRESC_FIELDS.forEach(k=>{ if(p.proposed[k]===undefined) delete st[k]; else st[k]=cloneVal(p.proposed[k]); }); n++; });
+    APP._rxProposals=null; if(n) STORE.save(); closeModal(); try{ UI.workout(); }catch(e){}
+    toast(n?`Prescription updated for ${n} exercise${n>1?'s':''}`:'Saved prescriptions kept','green');
+  };
+  window.queueRxProposals=function(list){ if(!list||!list.length) return; let tries=0; const tick=()=>{ const ov=$('#modalOverlay'); if(ov&&ov.classList.contains('show')&&tries++<40){ setTimeout(tick,500); return; } showPrescriptionProposal(list); }; setTimeout(tick,400); };
+
+  /* ---------- Adjust working weight (manual, explicit, confirmed) ----------
+     Sets the SAVED working weight of one exercise, up or down. It does not touch logged sets, history, PRs or the XP ledger, never replays history, records the adjustment on the
+     exercise, and restarts the two-session chain so the next increase needs two qualifying sessions at the NEW weight. */
+  { const _rc=ENGINE_PROG.recompute; ENGINE_PROG.recompute=function(id){ ENGINE_PROG._replaying=true; try{ return _rc.call(this,id); } finally{ ENGINE_PROG._replaying=false; } }; }
+  ENGINE_PROG.adjustWorkingWeight=function(exId,newLoad){
+    const st=STORE.data.exerciseState?.[exId], def=EXLIB[exId]; if(!st||!def) return {ok:false,error:'Unknown exercise'};
+    if(st.unit==='bw') return {ok:false,error:'This exercise is bodyweight: there is no working weight to adjust'};
+    const to=Math.round(Number(newLoad)*100)/100; if(!Number.isFinite(to)||to<=0||to>1000) return {ok:false,error:'Enter a weight above 0 and up to 1000 kg'};
+    const from=st.currentLoad; if(to===from) return {ok:false,error:'That is already the saved working weight'};
+    const prevTargets=cloneVal(st.nextTargets);
+    st.currentLoad=to;
+    if(Array.isArray(st.nextTargets)&&st.nextTargets.length) st.nextTargets=st.nextTargets.map(t=>({load:to,reps:t.reps}));
+    st.consecutiveStall=0; st.consecutiveDecline=0; st.graceLeft=0;      // a manual change is not a decline
+    st.chainResetDate=todayStr();                                        // the next increase needs two qualifying sessions AT the new weight
+    st.manualAdjustments=(st.manualAdjustments||[]).concat([{date:todayStr(),at:Date.now(),from,to,previousTargets:prevTargets,source:'manual'}]).slice(-50);
+    if(typeof APP!=='undefined'&&APP.draft) APP.draft.exercises.forEach(de=>{ if(de.exerciseId!==exId) return; de.sets.forEach(x=>{ if(x.done) return; x.load = x.warmup ? round1(to*0.5) : to; }); try{ saveDraft(); }catch(e){} });   // an open workout follows the new weight on its not-yet-done sets
+    STORE.save(); return {ok:true,from,to};
+  };
+  /** D8: optional equipment step. Affects only sessions logged after it is set; history, PRs and loads are not touched. */
+  ENGINE_PROG.setEquipmentStep=function(exId,value){
+    const st=STORE.data.exerciseState?.[exId]; if(!st||!STEP_REQUIRED.includes(exId)) return {ok:false,error:'Not available for this exercise'};
+    if(value===''||value==null){ delete st.stepKg; delete st.stepSkip; STORE.save(); return {ok:true,step:null}; }
+    const v=Math.round(Number(value)*100)/100; if(!Number.isFinite(v)||v<=0||v>20) return {ok:false,error:'Enter a step above 0 and up to 20 kg'};
+    if(v!==st.stepKg){ st.stepKg=v; st.stepSkip=[...new Set((st.history||[]).map(h=>h.date))]; STORE.save(); }
+    return {ok:true,step:v};
+  };
+  window.saveEquipmentStep=function(){ const r=ENGINE_PROG.setEquipmentStep(APP._awEx,(document.getElementById('stepInput')||{}).value); closeModal(); toast(r.ok?(r.step?`Weight step set to ${r.step} kg`:'Weight step cleared'):r.error, r.ok?'green':'red'); };
+  const awState=()=>{ const id=APP._awEx, st=STORE.data.exerciseState[id]; return {id,st,def:EXLIB[id]}; };
+  window.openAdjustWeight=function(exId){
+    const st=STORE.data.exerciseState?.[exId], def=EXLIB[exId]; if(!st||!def) return;
+    if(st.unit==='bw'){ toast('Bodyweight exercise: there is no working weight to adjust','red'); return; }
+    APP._awEx=exId; const last=(st.manualAdjustments||[]).slice(-1)[0];
+    const nt=Array.isArray(st.nextTargets)&&st.nextTargets.length?` · next sets ${st.nextTargets.length} x ${st.nextTargets.map(t=>t.reps).join('/')}`:'';
+    openModal(`<button class="modal-close" onclick="closeModal()" aria-label="Close dialog">✕</button><h2>Adjust working weight</h2><p class="muted">${escapeHtml(def.name)}</p>
+      <p>Saved working weight: <b>${st.currentLoad} kg</b><span class="muted">${escapeHtml(nt)}</span></p>
+      <div class="field"><label for="awInput">New working weight (kg)</label>
+      <input id="awInput" type="number" inputmode="decimal" step="0.5" min="0" value="${st.currentLoad}" oninput="awPreview()"></div>
+      <p id="awMsg" class="tiny" role="status" aria-live="polite"></p>
+      ${STEP_REQUIRED.includes(exId)?`<div class="field"><label for="stepInput">Equipment weight step (kg, optional)</label><input id="stepInput" type="number" inputmode="decimal" step="0.25" min="0" value="${st.stepKg??''}"><button class="btn ghost" style="margin-top:6px;" onclick="saveEquipmentStep()">Save step only</button><p class="tiny muted">Blank means no automatic increase.</p></div>`:''}
+      <p class="tiny muted">Only the weight the app prescribes next changes. Your logged sets, workout history and PRs are not touched, and nothing is recalculated.${last?` Last manual adjustment: ${escapeHtml(humanDate(last.date))}, ${last.from} → ${last.to} kg.`:''}</p>
+      <div style="display:flex;gap:10px;margin-top:12px;"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn primary" id="awReview" onclick="awReview()">Review change</button></div>`);
+    setTimeout(()=>{ const i=document.getElementById('awInput'); if(i){ i.focus(); i.select(); awPreview(); } },60);
+  };
+  const awRead=()=>{ const {st}=awState(); const raw=(document.getElementById('awInput')||{}).value; const v=Math.round(Number(raw)*100)/100; if(raw===''||!Number.isFinite(v)||v<=0||v>1000) return {ok:false,msg:'Enter a weight above 0 and up to 1000 kg.'}; if(v===st.currentLoad) return {ok:false,msg:'That is already the saved working weight.'}; return {ok:true,v}; };
+  window.awPreview=function(){ const {st}=awState(); const r=awRead(), m=document.getElementById('awMsg'), b=document.getElementById('awReview'); if(!m) return; if(!r.ok){ m.textContent=r.msg; if(b) b.disabled=true; return; } m.textContent=`${st.currentLoad} kg → ${r.v} kg (${r.v>st.currentLoad?'higher':'lower'})`; if(b) b.disabled=false; };
+  window.awReview=function(){
+    const {id,st,def}=awState(); const r=awRead(); if(!r.ok){ awPreview(); return; }
+    const top=Math.max(0,...(st.history||[]).map(h=>h.topLoad||0)); const warn=top>0&&r.v>top*2?`<p class="tiny" style="color:var(--fatigued);">This is more than twice the heaviest weight you have logged for this exercise (${top} kg). Check it is not a typo.</p>`:'';
+    APP._awNew=r.v;
+    openModal(`<button class="modal-close" onclick="closeModal()" aria-label="Close dialog">✕</button><h2>Confirm new working weight</h2><p class="muted">${escapeHtml(def.name)}</p>
+      <p style="font-size:1.1em;">Change the saved working weight from <b>${st.currentLoad} kg</b> to <b>${r.v} kg</b>?</p>${warn}
+      <p class="tiny muted">This is recorded as a manual adjustment. History, logged sets and PRs stay exactly as they are. After this, an increase needs two qualifying sessions at ${r.v} kg.</p>
+      <div style="display:flex;gap:10px;margin-top:12px;"><button class="btn ghost" onclick="openAdjustWeight(APP._awEx)">Back</button><button class="btn primary" id="awConfirm" onclick="awConfirm()">Confirm change</button></div>`);
+  };
+  window.awConfirm=function(){
+    const id=APP._awEx, v=APP._awNew; const res=ENGINE_PROG.adjustWorkingWeight(id,v); closeModal();
+    if(!res.ok){ toast(res.error,'red'); return; }
+    try{ UI.workout(); }catch(e){} toast(`Working weight set to ${res.to} kg`,'green');
   };
 
   /* expose diagnostics */
